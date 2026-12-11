@@ -1,0 +1,20 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="288dp" android:height="288dp"
+    android:viewportWidth="288" android:viewportHeight="288">
+    <!-- Entire tile is within Android's 192 dp splash safe zone. -->
+    <group android:translateX="80" android:translateY="80" android:scaleX="1.28" android:scaleY="1.28">
+        <path android:pathData="M28,0 H72 Q100,0 100,28 V72 Q100,100 72,100 H28 Q0,100 0,72 V28 Q0,0 28,0 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="0" android:startY="0" android:endX="100" android:endY="100" android:type="linear">
+                    <item android:offset="0" android:color="#3482FF" />
+                    <item android:offset="1" android:color="#2466D9" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFF"
+            android:strokeWidth="11.5" android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:pathData="M31,28 L31,73 M69,28 L69,73 M31,58 C44,58 51,43 69,43" />
+        <path android:fillColor="#D5E9FF" android:pathData="M63.8,28 a5.2,5.2 0,1 0,10.4,0 a5.2,5.2 0,1 0,-10.4,0" />
+    </group>
+</vector>

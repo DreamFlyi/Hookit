@@ -1,0 +1,26 @@
+<resources>
+    <string name="home_status_label">运行状态</string>
+    <string name="home_connected">工作中</string>
+    <string name="home_connecting">正在连接</string>
+    <string name="home_connecting_short">正在检查 Hook 框架状态</string>
+    <string name="home_incompatible">版本不兼容</string>
+    <string name="home_offline">未激活</string>
+    <string name="home_connected_detail">已连接 %1$s 框架</string>
+    <string name="home_incompatible_detail">当前框架不支持同步。你仍然可以查看本机保存的配置。</string>
+    <string name="home_incompatible_short">框架不支持远程配置同步</string>
+    <string name="home_offline_detail">你可以先浏览应用、编辑配置。连接框架后，再把修改同步到应用。</string>
+    <string name="home_offline_short">请在 LSPosed 中启用 Hookit</string>
+    <string name="home_user_apps">用户应用</string>
+    <string name="home_enabled">已启用</string>
+    <string name="home_review">待检查</string>
+    <string name="home_shortcuts">快捷入口</string>
+    <string name="home_manage_apps">管理应用</string>
+    <string name="home_manage_apps_detail">为任意应用编写自定义 Hook</string>
+    <string name="home_presets">浏览预设</string>
+    <string name="home_presets_detail">查看内置的应用增强方案</string>
+    <string name="home_log">运行日志</string>
+    <string name="home_log_detail">查看模块运行日志</string>
+    <string name="home_check_updates">部分应用需要检查</string>
+    <string name="home_check_updates_detail">应用更新或方法签名不完整，可能导致部分功能失效。</string>
+    <string name="home_check_presets">适配已安装应用</string>
+</resources>

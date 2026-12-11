@@ -1,0 +1,11 @@
+<resources>
+    <style name="Theme.MyHook" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowBackground">#000000</item>
+    </style>
+    <style name="Theme.Hookit.Starting" parent="Theme.MyHook">
+        <item name="android:windowSplashScreenBackground">#000000</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/hookit_mark</item>
+    </style>
+</resources>

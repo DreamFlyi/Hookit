@@ -1,0 +1,7 @@
+<resources>
+    <string name="tab_home">首页</string>
+    <string name="tab_presets">预设</string>
+    <string name="tab_apps">应用</string>
+    <string name="tab_settings">设置</string>
+    <string name="back_action">返回上一页</string>
+</resources>

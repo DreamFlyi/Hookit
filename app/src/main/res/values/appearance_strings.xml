@@ -1,0 +1,20 @@
+<resources>
+    <string name="accent_title">主题色</string>
+    <string name="accent_blue">系统蓝</string>
+    <string name="accent_teal">青碧</string>
+    <string name="accent_green">苔绿</string>
+    <string name="accent_violet">紫罗兰</string>
+    <string name="accent_rose">玫红</string>
+    <string name="accent_amber">琥珀</string>
+    <string name="accent_custom">自定义</string>
+    <string name="accent_mix">自定义 RGB</string>
+    <string name="accent_r">红</string>
+    <string name="accent_g">绿</string>
+    <string name="accent_b">蓝</string>
+    <string name="accent_hex">十六进制颜色（#RRGGBB）</string>
+    <string name="accent_help">页面底色保持中性；按钮和文字会按深浅模式调整对比度。</string>
+    <string name="accent_error">请输入 6 位十六进制颜色，例如 #3482FF</string>
+    <string name="accent_apply">应用主题色</string>
+    <string name="accent_reset">恢复默认蓝色</string>
+    <string name="accent_cancel">取消</string>
+</resources>

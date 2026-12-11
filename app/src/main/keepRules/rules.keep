@@ -1,0 +1,35 @@
+# Add project specific R8 rules here.
+# AGP will combine all keep rule files in src/main/keepRules to pass to R8
+#
+# For more details, see
+#   https://d.android.com/r/tools/r8/keep-rules
+
+# If your project uses WebView with JS, uncomment the following
+# and specify the fully qualified class name to the JavaScript interface
+# class:
+#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
+#   public *;
+#}
+
+# Android instantiates these components from the manifest after R8 has renamed
+# application classes. Their concrete names are part of the app contract.
+-keep public class com.dreamfly.hookit.MainActivity { *; }
+-keep public class com.dreamfly.hookit.LicensesActivity { *; }
+-keep public class com.dreamfly.hookit.control.ScanService { *; }
+-keep public class com.dreamfly.hookit.control.ReceiptProvider { *; }
+-keep public class com.dreamfly.hookit.control.DumpProvider { *; }
+-keep public class com.dreamfly.hookit.control.LogProvider { *; }
+
+# libxposed/Yuki discovers the module entry through its annotation-generated
+# metadata and reflective callbacks.
+-keep class com.dreamfly.hookit.entry.HookEntry { *; }
+-keep @interface com.highcapable.yukihookapi.annotation.xposed.YukiHookLibXposedEntry
+
+# app_process invokes this entry point outside the ordinary Java call graph.
+-keep class com.dreamfly.hookit.platform.RootDexReader {
+    public static void main(java.lang.String[]);
+}
+# JNI exports bind to this binary class and method name.
+-keepclasseswithmembers,includedescriptorclasses class com.dreamfly.hookit.runtime.NativeMemory {
+    native <methods>;
+}
