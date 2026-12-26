@@ -144,7 +144,7 @@ private fun PresetDetail(
                 "${options.count { it.enabled || it.partial }} / ${options.size} 项功能开启",
             ), status) {
                 HDivider()
-                HSwitchItem("启用此应用", p.enabled, summary = "关闭后保留全部选择，不再 Hook 此应用",
+                HSwitchItem("启用此应用", p.enabled, summary = "",
                     enabled = editable) { c.toggleApp(p.packageName, it) }
             }
         }

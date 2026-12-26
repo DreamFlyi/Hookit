@@ -48,17 +48,14 @@ internal fun SettingsScreen(
     HPage("设置") {
         item(key = "look:title") { HSectionTitle("个性化") }
         item(key = "look") {
-            HCard {
-                HArrowItem("外观与主题", "深浅模式、主题色、底栏与动画", HIcons.Theme, value = c.appearance.title, onClick = theme)
-            }
         }
         item(key = "tools:title") { HSectionTitle("工具") }
         item(key = "tools") {
             HCard {
-                HArrowItem("隐蔽性", "隐藏模块、框架与常见检测痕迹", HIcons.Shield,
+                HArrowItem("隐蔽性", "", HIcons.Shield,
                     value = if (stealthCount > 0) "已开启 $stealthCount 项" else "未开启", onClick = stealth)
-                HArrowItem("DEX 提取", "提取应用运行时加载的 DexFile 并导出", HIcons.Chip, onClick = dex)
-                HArrowItem("运行日志", "查看与导出模块运行信息", HIcons.History, onClick = logs)
+                HArrowItem("DEX 提取", "", HIcons.Chip, onClick = dex)
+                HArrowItem("日志", "", HIcons.History, onClick = logs)
             }
         }
         item(key = "backup:title") { HSectionTitle("数据安全") }
@@ -66,7 +63,7 @@ internal fun SettingsScreen(
         item(key = "about:title") { HSectionTitle("关于") }
         item(key = "about") {
             HCard {
-                HArrowItem("关于 Hookit", "版本信息、开源组件与许可", HIcons.Info,
+                HArrowItem("关于", "", HIcons.Info,
                     value = BuildConfig.VERSION_NAME, onClick = about)
             }
         }
@@ -318,8 +315,8 @@ internal fun AboutScreen(onBack: () -> Unit, components: () -> Unit, licenses: (
         }
         item(key = "links") {
             HCard {
-                HArrowItem("开源组件", "Hookit 使用的开源项目", HIcons.Community, onClick = components)
-                HArrowItem("开源许可", "GNU GPL 第三版（GPLv3）", HIcons.Notes, onClick = licenses)
+                HArrowItem("开源组件", "相关开源项目", HIcons.Community, onClick = components)
+                HArrowItem("开源许可", "GPLv3", HIcons.Notes, onClick = licenses)
             }
         }
     }
@@ -330,8 +327,8 @@ internal fun ComponentsScreen(onBack: () -> Unit) {
     val uri = LocalUriHandler.current
     val items = listOf(
         Triple("DexKit", "2.2.0 · Dex 定位", "https://github.com/LuckyPray/DexKit"),
-        Triple("YukiHook", "${BuildConfig.YUKI_VERSION} · Hook 运行时", "https://github.com/HighCapable/YukiHook"),
-        Triple("Miuix", "${BuildConfig.MIUIX_VERSION} · HyperOS 界面组件", "https://github.com/compose-miuix-ui/miuix"),
+        Triple("YukiHook", "${BuildConfig.YUKI_VERSION} · Hook Runtime", "https://github.com/HighCapable/YukiHook"),
+        Triple("Miuix", "${BuildConfig.MIUIX_VERSION} · HyperOS UI", "https://github.com/compose-miuix-ui/miuix"),
     )
     HPage("开源组件", onBack = onBack) {
         item(key = "list") {

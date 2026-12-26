@@ -54,7 +54,7 @@ class LicensesActivity : ComponentActivity() {
                         .onFailure { failed = true }
                 }
                 HPage("GPLv3",
-                    subtitle = "Hookit · GNU GPL 第三版，可长按选择复制",
+                    subtitle = "The GNU General Public License v3.0",
                     onBack = { finish() }) {
                     when {
                         failed -> item(key = "failed") {

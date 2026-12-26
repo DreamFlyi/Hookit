@@ -38,7 +38,7 @@ internal fun RootStatusRows(c: ManagerController) {
     HInfoItem("ROOT 权限", when {
         c.checkingRoot -> "正在检查…"
         c.requestingRoot -> "等待 ROOT 管理器授权…"
-        c.rootStatus.granted -> "内存读取受限时使用 ROOT 回退"
+        c.rootStatus.granted -> "内存扫描受限时使用 ROOT 扫描"
         else -> c.rootStatus.detail
     }, HIcons.Lock, iconTint = toneColor(if (tone == Tone.NEUTRAL) Tone.ACCENT else tone)) {
         if (busy) HSpinner() else HTag(label, tone)

@@ -34,7 +34,7 @@ internal fun StealthScreen(c: ManagerController, onBack: () -> Unit) {
     val groups = listOf(
         Triple("基础隐藏", null, StealthFeature.entries.filter { it.proactive }),
         Triple("减少运行痕迹", "开启后可能减少运行日志", StealthFeature.entries.filter { !it.proactive && !it.native }),
-        Triple("底层检测", "Native ART Hook，可能导致崩溃", StealthFeature.entries.filter { it.native }),
+        Triple("底层检测", "实验性，可能导致崩溃", StealthFeature.entries.filter { it.native }),
     )
     HPage("隐蔽性", onBack = onBack, spacing = 0.dp) {
         item(key = "scope:title") { HSectionTitle("生效范围", Modifier.padding(bottom = 8.dp)) }
@@ -136,10 +136,7 @@ internal fun StealthScreen(c: ManagerController, onBack: () -> Unit) {
 private fun HiddenPackagesSheet(c: ManagerController, show: Boolean, dismiss: () -> Unit) {
     var text by rememberSaveable { mutableStateOf(c.globalStealth.hiddenPackages.sorted().joinToString("\n")) }
     var error by remember { mutableStateOf<String?>(null) }
-    HSheet(show, "额外隐藏的应用", dismiss) {
-        HText("内置名单默认隐藏 ${HardeningMarks.riskyPackages.size} 个高风险应用." +
-            "这里只填写名单之外的应用",
-            size = 13, muted = true)
+    HSheet(show, "自定义隐藏", dismiss) {
         HTextField("每行一个应用包名", text, multiline = true, limit = 5000, enabled = c.canEditGlobalStealth, error = error,
             ) { text = it; error = null }
         HButtonRow("取消", dismiss, "保存", {

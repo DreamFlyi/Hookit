@@ -19,8 +19,8 @@ android {
         minSdk = 31
         targetSdk = 36
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
-        versionCode = 26121201
-        versionName = "1.0"
+        versionCode = 26122601
+        versionName = "1.1"
         buildConfigField("String", "MIUIX_VERSION", "\"${libs.versions.miuix.get()}\"")
         buildConfigField("String", "YUKI_VERSION", "\"${libs.versions.yuki.get()}\"")
 

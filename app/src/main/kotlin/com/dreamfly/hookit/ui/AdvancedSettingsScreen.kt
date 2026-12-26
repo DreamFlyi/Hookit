@@ -48,7 +48,7 @@ internal fun AdvancedSettingsScreen(c: ManagerController, pkg: String?, onBack: 
                         subprocesses = it
                     }
                     HCardBody {
-                        HTextField("延迟生效（毫秒）", delay, numeric = true, limit = 5, enabled = editable,
+                        HTextField("延迟生效(ms)", delay, numeric = true, limit = 5, enabled = editable,
                             error = if (delayValue == null || delayValue !in 0..30000) "范围为 0 至 30000 毫秒" else null) { delay = it }
                         HTextField("等待代码加载的重试次数", retries, numeric = true, limit = 2, enabled = editable,
                             help = "目标代码尚未加载时继续尝试",
@@ -60,10 +60,10 @@ internal fun AdvancedSettingsScreen(c: ManagerController, pkg: String?, onBack: 
             item(key = "diag") {
                 HCard {
                     HSwitchItem("回传运行结果", diagnostics, enabled = editable,
-                        summary = "在应用详情页显示成功或失败状态；隐藏通信痕迹时暂停") { diagnostics = it }
+                        summary = "在应用详情页显示 Hook 状态") { diagnostics = it }
                     HSwitchItem("应用内适配提醒", c.hostAdaptationPromptsEnabled(p.packageName),
                         enabled = c.canEditHostAdaptationPrompts(p.packageName),
-                        summary = "在目标应用中提醒版本变化；关闭后持续不再提示，可在此重新开启。版本检查和规则暂停不受影响") {
+                        summary = "宿主变动时提示重新扫描") {
                         c.setHostAdaptationPrompts(p.packageName, it)
                     }
                 }
@@ -73,14 +73,14 @@ internal fun AdvancedSettingsScreen(c: ManagerController, pkg: String?, onBack: 
                 item(key = "compat") {
                     HCard {
                         HSwitchItem("强制启用预设", p.forcePresets, enabled = editable,
-                            summary = "使用固定的方法签名 Hook，跳过扫描与版本检查", onChange = c::setForcePresets)
+                            summary = "尝试以预设方法签名进行 Hook", onChange = c::setForcePresets)
                     }
                 }
                 item(key = "dex:title") { HSectionTitle("DEX 提取") }
                 item(key = "dex") {
                     HCard {
                         HSwitchItem("兼容更多 ClassLoader", objectScan, enabled = editable,
-                            summary = "常规提取失败时，检查其他包装对象") { objectScan = it }
+                            summary = "") { objectScan = it }
                         HSwitchItem("深度扫描", heapScan, enabled = editable, summary = "扩大内存扫描范围") { heapScan = it }
                         HSwitchItem(ACTIVE_INVOCATION_LABEL, forceRefill, enabled = editable,
                             summary = ACTIVE_INVOCATION_DESCRIPTION) { forceRefill = it }
