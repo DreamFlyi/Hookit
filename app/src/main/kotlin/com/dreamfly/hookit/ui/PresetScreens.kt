@@ -42,7 +42,7 @@ internal fun PresetListScreen(c: ManagerController, open: (String) -> Unit) {
     HPage("预设", subtitle = "内置的应用增强方案", actions = {
         if (c.canAdaptAllPresets) HIconAction(HIcons.Scan, "适配全部已安装应用", onClick = c::adaptAllPresets)
     }) {
-        item(key = "search") { HSearchBar(search, "搜索应用名称或包名") { search = it } }
+        item(key = "search") { HSearchBar(search, "搜索") { search = it } }
         item(key = "filter") {
             HFilterTabs(listOf("全部 ${PresetCatalog.entries.size}", "已安装 $installedCount"), installedOnly) { installedOnly = it }
         }

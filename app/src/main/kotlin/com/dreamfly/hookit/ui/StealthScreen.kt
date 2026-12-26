@@ -84,7 +84,7 @@ internal fun StealthScreen(c: ManagerController, onBack: () -> Unit) {
                 HTag("已选 ${policy.blacklist.size}", Tone.ACCENT)
             }
         }
-        item(key = "apps:search") { HSearchBar(search, "搜索应用名称或包名", Modifier.padding(bottom = 12.dp)) { search = it } }
+        item(key = "apps:search") { HSearchBar(search, "搜索", Modifier.padding(bottom = 12.dp)) { search = it } }
         item(key = "apps:filter") {
             HFilterTabs(listOf("用户应用", "全部应用", "已选择"), filter, Modifier.padding(bottom = 12.dp)) { filter = it }
         }

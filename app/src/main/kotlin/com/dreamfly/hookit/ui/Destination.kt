@@ -3,11 +3,13 @@ package com.dreamfly.hookit.ui
 internal enum class Destination {
     HOME, PRESETS, CUSTOM, SETTINGS,
     APP, CUSTOM_APP, CUSTOM_RULES, RULE, ADVANCED, APP_ADVANCED, THEME, DUMP_EXPORT, STEALTH, LOGS, CUSTOM_LOGS,
+    CONFIGURATION,
     EXTENSIONS, EXTENSION_LOGS, PATCH_ENTRIES, ABOUT, COMPONENTS;
 
     val parent: Destination?
         get() = when (this) {
             COMPONENTS -> ABOUT
+            CONFIGURATION -> SETTINGS
             RULE -> CUSTOM_RULES
             CUSTOM_RULES, ADVANCED, CUSTOM_LOGS, EXTENSIONS -> CUSTOM_APP
             EXTENSION_LOGS, PATCH_ENTRIES -> EXTENSIONS

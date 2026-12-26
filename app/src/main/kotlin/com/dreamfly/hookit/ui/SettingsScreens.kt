@@ -42,7 +42,8 @@ import java.util.Locale
 
 @Composable
 internal fun SettingsScreen(
-    c: ManagerController, theme: () -> Unit, stealth: () -> Unit, dex: () -> Unit, logs: () -> Unit, about: () -> Unit,
+    c: ManagerController, theme: () -> Unit, stealth: () -> Unit, dex: () -> Unit, logs: () -> Unit,
+    configuration: () -> Unit, about: () -> Unit,
 ) {
     val stealthCount = c.globalStealth.features.size
     HPage("设置") {
@@ -58,8 +59,12 @@ internal fun SettingsScreen(
                 HArrowItem("日志", "", HIcons.History, onClick = logs)
             }
         }
-        item(key = "backup:title") { HSectionTitle("数据安全") }
-        item(key = "backup") { ConfigurationBackupCard(c) }
+        item(key = "backup:title") { HSectionTitle("数据") }
+        item(key = "backup") {
+            HCard {
+                HArrowItem("配置", "", HIcons.Import, onClick = configuration)
+            }
+        }
         item(key = "about:title") { HSectionTitle("关于") }
         item(key = "about") {
             HCard {
@@ -71,7 +76,7 @@ internal fun SettingsScreen(
 }
 
 @Composable
-private fun ConfigurationBackupCard(c: ManagerController) {
+internal fun ConfigurationScreen(c: ManagerController, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
@@ -119,22 +124,24 @@ private fun ConfigurationBackupCard(c: ManagerController) {
         onDispose { pending?.dispose() }
     }
 
-    HCard {
-        HArrowItem(
-            "备份配置", "保存应用规则、全局设置和已导入补丁", HIcons.Export,
-            value = operation?.takeIf { it == "正在备份" }, enabled = canBackup,
-            onClick = { export.launch("Hookit-config-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date())}.zip") },
-        )
-        HArrowItem(
-            "还原配置", "校验备份内容后再确认覆盖", HIcons.Import,
-            value = operation?.takeIf { it == "正在检查" || it == "正在还原" },
-            enabled = canRestore, onClick = { restore.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
-        )
-        HText(
-            "运行日志、DEX 提取结果和设备专属导出目录不纳入备份。外部路径补丁只保留原路径。",
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
-            size = 12, muted = true,
-        )
+    HPage("配置", onBack = onBack) {
+        item(key = "backup") {
+            HCard {
+                HArrowItem(
+                    "备份配置", "保存全局设置", HIcons.Export,
+                    value = operation?.takeIf { it == "正在备份" }, enabled = canBackup,
+                    onClick = {
+                        export.launch("Hookit-config-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date())}.zip")
+                    },
+                )
+                HArrowItem(
+                    "还原配置", "本次还原不可恢复", HIcons.Import,
+                    value = operation?.takeIf { it == "正在检查" || it == "正在还原" },
+                    enabled = canRestore,
+                    onClick = { restore.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                )
+            }
+        }
     }
 
     val archive = pending

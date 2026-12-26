@@ -3,7 +3,7 @@
     <string name="dir_title">应用</string>
     <string name="dir_manage_app">管理%1$s</string>
     <string name="dir_subtitle">自定义应用Hook与高级扩展</string>
-    <string name="dir_search">搜索应用名称或包名</string>
+    <string name="dir_search">搜索</string>
     <string name="dir_user">用户应用</string>
     <string name="dir_system">系统应用</string>
     <string name="dir_configured">已配置</string>

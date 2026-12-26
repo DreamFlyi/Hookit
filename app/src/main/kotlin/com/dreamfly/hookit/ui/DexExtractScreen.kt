@@ -116,7 +116,7 @@ internal fun DexExtractScreen(c: ManagerController, onBack: () -> Unit, launch: 
         item(key = "apps:title") {
             HSectionTitle("选择应用", Modifier.padding(bottom = 8.dp)) { HText("${entries.size} 个", size = 12, muted = true) }
         }
-        item(key = "apps:search") { HSearchBar(search, "搜索应用名称或包名", Modifier.padding(bottom = 12.dp)) { search = it } }
+        item(key = "apps:search") { HSearchBar(search, "搜索", Modifier.padding(bottom = 12.dp)) { search = it } }
         item(key = "apps:filter") { HFilterTabs(listOf("用户应用", "全部应用"), filter, Modifier.padding(bottom = 12.dp)) { filter = it } }
         c.appsError?.let { error ->
             item(key = "apps:error") {

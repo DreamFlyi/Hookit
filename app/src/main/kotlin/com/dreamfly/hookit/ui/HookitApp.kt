@@ -130,7 +130,8 @@ internal fun HookitApp(
             Destination.CUSTOM -> AppListScreen(c, openApp)
             Destination.SETTINGS -> SettingsScreen(c,
                 theme = { go(Destination.THEME) }, stealth = { go(Destination.STEALTH) },
-                dex = { go(Destination.DUMP_EXPORT) }, logs = { go(Destination.LOGS) }, about = { go(Destination.ABOUT) })
+                dex = { go(Destination.DUMP_EXPORT) }, logs = { go(Destination.LOGS) },
+                configuration = { go(Destination.CONFIGURATION) }, about = { go(Destination.ABOUT) })
             Destination.APP -> PresetDetailScreen(c, selected, back, onLaunchHost,
                 edit = { editingId = it.id }, advanced = { openEditor(Destination.APP_ADVANCED) })
             Destination.CUSTOM_APP -> AppDetailScreen(c, selected, back, onLaunchHost,
@@ -166,6 +167,7 @@ internal fun HookitApp(
             Destination.STEALTH -> StealthScreen(c, back)
             Destination.ABOUT -> AboutScreen(back, components = { go(Destination.COMPONENTS) }, licenses = onLicenses)
             Destination.COMPONENTS -> ComponentsScreen(back)
+            Destination.CONFIGURATION -> ConfigurationScreen(c, back)
         }
     }
 
