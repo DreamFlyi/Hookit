@@ -33,7 +33,10 @@ class HookEntry : YukiHookXposedModule {
         YukiHook.Config.dataChannel = false
         registerFrameworkEvents {
             onModuleLoaded { param ->
-                if (param.processName != Contract.MANAGER_PACKAGE && param.processName != "android") HostFramework.attach(this)
+                if (param.processName != Contract.MANAGER_PACKAGE && param.processName != "android") {
+                    HostFramework.attach(this)
+                    HostBootstrap.frameworkReady()
+                }
             }
         }
     }

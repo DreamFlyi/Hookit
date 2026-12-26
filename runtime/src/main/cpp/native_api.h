@@ -20,4 +20,7 @@ namespace hookit {
 constexpr uint32_t kNativeApiVersion = 2;
 // A snapshot of the framework's v2 table. Version zero means no usable handshake yet.
 NativeAPIEntries framework_native_api();
+// The framework owns dlopen observation. The observer must not throw or wait for
+// another loader callback; registering it never installs an inline hook here.
+void set_native_module_observer(NativeOnModuleLoaded observer);
 }

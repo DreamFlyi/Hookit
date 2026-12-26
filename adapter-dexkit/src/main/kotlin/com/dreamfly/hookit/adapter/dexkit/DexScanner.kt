@@ -19,13 +19,16 @@ object DexScanner {
     private val dexEntry = Regex("classes(?:[2-9]|[1-9][0-9]+)?\\.dex")
     fun locateRules(apkPaths: List<String>, rules: List<AppRule>, crossVersion: Boolean = false,
         scratchDir: File? = null,
+        includeInstalledApk: Boolean = true,
         diagnostic: (AppRule, String) -> Unit = { _, _ -> },
         progress: (String, Int, Int) -> Unit = { _, _, _ -> },
         failure: (AppRule, Throwable) -> Unit = { _, _ -> }): List<AppRule> {
         if (rules.isEmpty()) return emptyList()
         fun checkActive() = check(!Thread.currentThread().isInterrupted) { "适配已取消" }
         progress("检查 Dex 扫描来源", 0, 0)
-        val codePaths = apkPaths.distinct().filter { path ->
+        val inputs = apkPaths.distinct().filter { includeInstalledApk || it.endsWith(".dex") }
+        require(inputs.isNotEmpty()) { "本次提取没有业务 DEX，请先打开会员页面并启用内存映射扫描后重试" }
+        val codePaths = inputs.filter { path ->
             checkActive()
             val source = File(path)
             if (source.extension == "dex") return@filter scanCompatible(source)
@@ -39,7 +42,10 @@ object DexScanner {
                 throw IOException("无法读取 APK 扫描来源：${source.name}", error)
             }
         }
-        require(codePaths.isNotEmpty()) { "扫描来源中没有 DexKit 支持的 DEX" }
+        require(codePaths.isNotEmpty()) {
+            if (includeInstalledApk) "扫描来源中没有 DexKit 支持的 DEX"
+            else "本次提取的 DEX 不完整或格式不受支持，请启用内存映射扫描后重试"
+        }
         check(nativeReady)
         // Uniqueness covers every input. Old obfuscated spellings never outrank other valid roles.
         val matches = rules.associate { it.id to ScanMatches() }
@@ -123,7 +129,7 @@ object DexScanner {
         }
         checkActive()
         return rules.map { rule ->
-            val candidates = matches.getValue(rule.id).candidates()
+            val candidates = if (rule.descriptor == null) matches.getValue(rule.id).candidates() else emptyList()
             val descriptor = if (rule.id in errors) null else AdaptationPolicy.selectUnique(candidates)
             if (descriptor == null) diagnostic(rule, errors[rule.id] ?: when {
                 candidates.size > 1 -> "匹配到多个方法，已停止该项"

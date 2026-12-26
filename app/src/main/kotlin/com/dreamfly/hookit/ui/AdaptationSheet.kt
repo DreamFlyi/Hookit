@@ -26,7 +26,8 @@ private fun phaseLabel(phase: ScanPhase) = when (phase) {
  */
 @Composable
 internal fun AdaptationSheet(c: ManagerController, launch: (String) -> Unit) {
-    val live = c.adaptation
+    // Automatic prompts and their progress belong exclusively to the target Activity.
+    val live = c.adaptation?.takeUnless { it.hostWindow }
     val state = rememberLatest(live) ?: return
     val complete = state.phase == ScanPhase.COMPLETE
     val failed = state.phase == ScanPhase.FAILED

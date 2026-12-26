@@ -87,8 +87,8 @@ class RetiredPresetTest {
         assertTrue(migrated.enabled)
         val merged = PresetCatalog.merge(migrated)
         assertEquals(PresetCatalog.find("cn.wps.moffice_eng")!!.rules.size + 1, merged.rules.size)
-        assertTrue(merged.rules.any { it.presetId == "wps-en-list" })
-        assertTrue(merged.rules.none { it.presetId in setOf("wps-gate", "wps-docer") })
+        assertTrue(merged.rules.any { it.presetId == "wps-merchandises" })
+        assertTrue(merged.rules.none { it.presetId in setOf("wps-gate", "wps-docer", "wps-en-list") })
         assertEquals(merged, ProfileCodec.decode(ProfileCodec.encode(merged)))
     }
 

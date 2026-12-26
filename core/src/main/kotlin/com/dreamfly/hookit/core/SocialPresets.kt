@@ -16,7 +16,9 @@ object SocialPresets {
     const val YT_SHORTS_ADS = "yt-shorts-ad-selection"
     const val YT_ADS = "yt-feed-ads"
     const val YT_PREMIUM = "yt-premium-components"
+    /** Retired standalone option, retained only to migrate existing profiles. */
     const val YT_PREMIUM_MEASURE = "yt-premium-measure"
+    const val PREMIUM_OFFER_VIEW = "com.google.android.apps.youtube.app.red.presenter.CompactYpcOfferModuleView"
     const val YT_SHORTS = "yt-feed-shorts"
     const val YT_POSTS = "yt-feed-posts"
     const val YT_GAMES = "yt-games"
@@ -55,9 +57,7 @@ object SocialPresets {
                 MethodQuery(strings = listOf("startAdSelection received minTsla is empty, return early",
                     "MaybeStartAdSelection() received.  sequenceItemAdSelectionRenderer is null: "))),
             rule(YT_ADS, "首页与搜索广告", "广告过滤", "移除推荐流、搜索结果中的广告卡片和购物推广", parser),
-            rule(YT_PREMIUM, "Premium 推广卡片", "推广精简", "隐藏付费订阅推广，保留订阅管理页面", parser),
-            rule(YT_PREMIUM_MEASURE, "Premium 推广横幅", "推广精简", "收起页面中的 Premium 促销横幅",
-                MethodQuery("com.google.android.apps.youtube.app.red.presenter.CompactYpcOfferModuleView", "onMeasure", "void", listOf("int", "int"))),
+            rule(YT_PREMIUM, "Premium 推广", "推广精简", "隐藏订阅推广卡片与首页推广栏目；旧版横幅存在时一并收起，保留订阅管理页面", parser),
             rule(YT_FULLSCREEN, "全屏推广弹窗", "推广精简", "关闭全屏广告和插屏推广，保留普通对话框",
                 MethodQuery(className = "com.google.android.youtube")),
             rule(YT_PANEL, "购物推广面板", "推广精简", "关闭视频中的购物推广面板", MethodQuery(strings = listOf(
@@ -75,7 +75,7 @@ object SocialPresets {
     fun owns(rule: AppRule): Boolean = rule.presetId == rule.id && recipes[rule.id]?.let {
         it.query == rule.query && it.action == rule.action && it.value == rule.value
     } == true
-    fun dynamic(rule: AppRule) = owns(rule) && rule.id != YT_PREMIUM_MEASURE
+    fun dynamic(rule: AppRule) = owns(rule)
 
     /**
      * A structural recipe may need more than one method (renderer siblings or an empty-component

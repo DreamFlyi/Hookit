@@ -18,6 +18,7 @@ data class AdaptationState(val packageName: String, val reason: String = "重新
     val dexFiles: Int = 0, val dexBytes: Long = 0, val dumpWarning: String? = null,
     val exportLocation: String? = null, val dumpOnly: Boolean = false, val deepScan: Boolean = false,
     val hostWindow: Boolean = false, val hostToken: String = java.util.UUID.randomUUID().toString(),
+    val hostSession: String? = null,
     val hostLaunchError: String? = null) {
     val running get() = phase in setOf(ScanPhase.PREPARING, ScanPhase.PUBLISHING_REQUEST,
         ScanPhase.WAITING_HOST, ScanPhase.DUMPING, ScanPhase.SCANNING)

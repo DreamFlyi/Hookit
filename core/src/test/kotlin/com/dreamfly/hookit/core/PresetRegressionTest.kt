@@ -6,7 +6,7 @@ import org.junit.Test
 class PresetRegressionTest {
     @Test fun firstLaunchEnablesEveryPresetWithoutPretendingItIsAdapted() {
         assertEquals(9, PresetCatalog.entries.size)
-        assertEquals(95, PresetCatalog.entries.sumOf { it.rules.size })
+        assertEquals(93, PresetCatalog.entries.sumOf { it.rules.size })
         assertNull(PresetCatalog.find("tv.danmaku.bili"))
         assertNull(PresetCatalog.defaults("tv.danmaku.bili"))
         assertNotNull(PresetCatalog.defaults(SocialPresets.X))
@@ -68,7 +68,7 @@ class PresetRegressionTest {
 
     @Test fun wpsPresetCoversBothFunctionalChainsWithOneUserOption() {
         val wps = PresetCatalog.find("cn.wps.moffice_eng")!!
-        assertEquals(1650, wps.versionCode)
+        assertEquals(1661, wps.versionCode)
         // 混淆短名会跨版本复用：pb4 在 26.10.2 已经是 TTS 回调，商品表根换 owner 后无法定位。
         assertTrue(wps.rules.none { it.id == "wps-data-root" })
         // A 链：商品表读取与异步交付都带 listener，替换后必须回调。
@@ -78,10 +78,10 @@ class PresetRegressionTest {
         assertEquals(HookAction.PRESET, wps.rules.single { it.id == "wps-merchandises" }.action)
         assertEquals("i", wps.rules.single { it.id == "wps-privileges" }.query.methodName)
         assertEquals("d", wps.rules.single { it.id == "wps-cache" }.query.methodName)
-        // B 链：国际版权益根，A 链的 vip_pro_plus 命名空间在这里无效。
-        assertEquals(MethodQuery("cn.wps.moffice.privilege.EnVasPrivilegeUtil", "b", "java.util.ArrayList"),
-            wps.rules.single { it.id == "wps-en-list" }.query)
-        assertEquals(HookAction.RETURN_BOOLEAN, wps.rules.single { it.id == "wps-en-feature" }.action)
+        // B 链：26.12.1 的 EnVasPrivilegeUtil 短名已漂移；国际版列表改由共享商品表根派生，逐项门禁随短名迁移。
+        assertTrue(wps.rules.none { it.id == "wps-en-list" })
+        assertEquals(MethodQuery("cn.wps.moffice.privilege.EnVasPrivilegeUtil", "g", "boolean",
+            listOf("java.lang.String")), wps.rules.single { it.id == "wps-en-feature" }.query)
         assertTrue(wps.rules.none { it.id.startsWith("wps-ui-") })
         val profile = PresetCatalog.defaults(wps.packageName)!!
         val option = PresetOptions.groups(profile).single()
@@ -217,4 +217,3 @@ class PresetRegressionTest {
         assertEquals(1, failed)
     }
 }
-

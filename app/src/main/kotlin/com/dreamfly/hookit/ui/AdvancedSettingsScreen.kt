@@ -61,6 +61,11 @@ internal fun AdvancedSettingsScreen(c: ManagerController, pkg: String?, onBack: 
                 HCard {
                     HSwitchItem("回传运行结果", diagnostics, enabled = editable,
                         summary = "在应用详情页显示成功或失败状态；隐藏通信痕迹时暂停") { diagnostics = it }
+                    HSwitchItem("应用内适配提醒", c.hostAdaptationPromptsEnabled(p.packageName),
+                        enabled = c.canEditHostAdaptationPrompts(p.packageName),
+                        summary = "在目标应用中提醒版本变化；关闭后持续不再提示，可在此重新开启。版本检查和规则暂停不受影响") {
+                        c.setHostAdaptationPrompts(p.packageName, it)
+                    }
                 }
             }
             if (hasPresetRules) {
@@ -90,4 +95,3 @@ internal fun AdvancedSettingsScreen(c: ManagerController, pkg: String?, onBack: 
         }
     }
 }
-

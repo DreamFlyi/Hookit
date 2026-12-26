@@ -31,7 +31,8 @@ internal object DumpProgressUi {
         val files: Int, val bytes: Long, val terminal: Boolean, val cancel: (() -> Unit)?, val extra: (() -> Unit)?,
         val title: String = "Dex Extract", val primaryLabel: String = "继续扫描",
         val secondary: (() -> Unit)? = null, val ready: Boolean = false,
-        val adaptation: Boolean = false, val success: Boolean = false)
+        val adaptation: Boolean = false, val success: Boolean = false,
+        val dismissLabel: String? = null, val suppress: (() -> Unit)? = null)
 
     private val main = Handler(Looper.getMainLooper())
     private val actions = Executors.newSingleThreadExecutor { Thread(it, AliasNames.thread("Hookit-dump-ui")).apply { isDaemon = true } }
@@ -125,17 +126,32 @@ internal object DumpProgressUi {
         }
     }
 
+    /** The coordinator can finish an asynchronous suppression save after the action reply. */
+    fun dismissAdaptation() = main.post {
+        if (state?.adaptation == true) {
+            dismissed = state?.token
+            state = null
+            release()
+            reset()
+        }
+    }
+
     fun adaptation(data: Bundle, action: (String) -> Unit) = main.post {
         val token = data.getString("token") ?: return@post
         if (state?.token != token) { reset(); release() }
         val terminal = data.getBoolean("terminal")
         val ready = data.getBoolean("ready")
         val success = data.getBoolean("success")
+        val allowIgnore = data.getBoolean("allowIgnore")
+        val allowSuppress = data.getBoolean("allowSuppress")
         state = State(token, data.getString("text").orEmpty(), data.getInt("done"), data.getInt("total"),
-            data.getInt("files"), data.getLong("bytes"), terminal, { action("cancel") },
+            data.getInt("files"), data.getLong("bytes"), terminal,
+            { action(HostAdaptationActions.dismiss(allowIgnore)) },
             if (ready && !success) ({ action("apk") }) else null,
             if (ready && !terminal) "宿主已变更" else "重新适配", "APK 扫描适配",
-            if (ready && !success) ({ action("dump") }) else null, ready, adaptation = true, success = success)
+            if (ready && !success) ({ action("dump") }) else null, ready, adaptation = true, success = success,
+            dismissLabel = if (allowIgnore) "忽略" else null,
+            suppress = if (allowSuppress) ({ action("never") }) else null)
         startPolling()
         render()
     }
@@ -185,7 +201,9 @@ internal object DumpProgressUi {
         }
     }
 
-    private fun current(): Activity? = activity.get()?.takeUnless { it.isFinishing || it.isDestroyed }
+    private fun current(): Activity? = activity.get()?.takeUnless {
+        it.isFinishing || it.isDestroyed || runCatching { RuntimeDump.field(it, "mResumed") }.getOrNull() == false
+    }
 
     private fun activities(field: String): Activity? = runCatching {
         val type = Class.forName("android.app.ActivityThread")
@@ -216,7 +234,7 @@ internal object DumpProgressUi {
         val host = current() ?: return
         if (!host.window.decorView.isAttachedToWindow) return
         try {
-            val visible = dialog ?: HostTaskDialog(host, ::hide).also { dialog = it }
+            val visible = dialog?.takeIf { it.isShowing } ?: HostTaskDialog(host, ::hide).also { dialog = it }
             fun action(block: (() -> Unit)?): (() -> Unit)? {
                 if (block == null) return null
                 return { actions.execute {
@@ -229,10 +247,10 @@ internal object DumpProgressUi {
             visible.update(latest.title, latest.text, latest.done, latest.total, latest.files, latest.bytes,
                 latest.terminal, latest.ready, latest.success, latest.adaptation, latest.primaryLabel,
                 action(latest.extra), action(latest.secondary),
-                if (latest.terminal || latest.ready) ({
+                if (latest.adaptation) action(latest.cancel) else if (latest.terminal || latest.ready) ({
                     action(latest.cancel)?.invoke()
                     hide()
-                }) else action(latest.cancel))
+                }) else action(latest.cancel), latest.dismissLabel, action(latest.suppress))
             stopPolling()
         } catch (error: Exception) {
             release()

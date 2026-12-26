@@ -45,7 +45,8 @@ class ScanService : Service() {
                         val dumped = if (dumpToken == null) emptyList() else {
                             require(dumpToken.matches(Regex("[0-9a-f-]{36}")))
                             dumpDirectory = File(cacheDir, "dex-dump/$dumpToken")
-                            requireNotNull(dumpDirectory.listFiles()?.filter { it.extension == "dex" }?.takeIf { it.isNotEmpty() }) { "Dump 文件已失效，请重新适配" }
+                            requireNotNull(dumpDirectory.listFiles()?.filter { it.extension == "dex" && it.isFile }
+                                ?.takeIf { it.isNotEmpty() }) { "Dump 文件已失效，请重新适配" }
                         }
                         PresetCatalog.validate(profile.copy(enabled = false, fingerprint = before))
                         val preset = PresetCatalog.find(profile.packageName)
@@ -57,7 +58,10 @@ class ScanService : Service() {
                                 // Runtime-only features never resolve a host method.
                                 null
                             } else {
-                                PresetRuntimeTargets.descriptor(rule, preset) ?: if (dumped.isEmpty())
+                                PresetRuntimeTargets.descriptor(rule, preset) ?: if (dumped.isEmpty() || samePresetVersion)
+                                    // Same-version exact contracts were reviewed against an unpacked
+                                    // build of this very version: an incomplete dump must not force
+                                    // them to fail as "renamed methods".
                                     AdaptationPolicy.direct(rule, preset, before.versionCode, profile.forcePresets) else null
                             }
                             rule.id to descriptor
@@ -75,10 +79,12 @@ class ScanService : Service() {
                         val diagnostics = mutableMapOf<String, String>()
                         val scanned = if (pending.none { it.enabled }) emptyMap() else {
                             DexScanner.locateRules(
-                                HostFingerprint.sources(this, profile.packageName).map { it.file.absolutePath } + dumped.map { it.absolutePath },
+                                if (dumped.isEmpty()) HostFingerprint.sources(this, profile.packageName).map { it.file.absolutePath }
+                                else dumped.map { it.absolutePath },
                                 pending,
                                 crossVersion = preset != null && (dumped.isNotEmpty() || !samePresetVersion || profile.forcePresets),
                                 scratchDir = File(cacheDir, "dex-scan"),
+                                includeInstalledApk = dumped.isEmpty(),
                                 diagnostic = { rule, detail -> diagnostics[rule.id] = detail },
                                 progress = ::progress,
                                 failure = { rule, error ->
@@ -88,8 +94,12 @@ class ScanService : Service() {
                                 },
                             ).associateBy { it.id }
                         }
+                        // An existing descriptor is never a new scan result. In particular, it must
+                        // not turn a failed dump of a packed app into a successful adaptation.
                         val rules = profile.rules.map { rule -> rule.copy(descriptor = direct[rule.id] ?: scanned[rule.id]?.descriptor) }
-                        val issue = scanIssue(rules, diagnostics)
+                        // Do not rescan a shell image after loading real business classes. It only
+                        // contains the loader's own classes and produces ten identical false negatives.
+                        val issue = scanIssue(rules, diagnostics, dumped.isNotEmpty())
                         if (issue?.failed == true) {
                             response.putString("error", issue.detail)
                         } else {
@@ -125,7 +135,7 @@ class ScanService : Service() {
 
 internal data class ScanIssue(val failed: Boolean, val detail: String)
 
-internal fun scanIssue(rules: List<AppRule>, diagnostics: Map<String, String>): ScanIssue? {
+internal fun scanIssue(rules: List<AppRule>, diagnostics: Map<String, String>, runtimeDump: Boolean = false): ScanIssue? {
     val enabledMethods = rules.filter { it.enabled && it.presetId != null && it.action != HookAction.PRESET_AUX }
     val missing = enabledMethods.filter { it.descriptor == null }
     if (missing.isEmpty()) return null
@@ -133,5 +143,8 @@ internal fun scanIssue(rules: List<AppRule>, diagnostics: Map<String, String>): 
     val detail = "${missing.size} 项未适配：" + missing.joinToString("；") {
         "${it.name}（${diagnostics[it.id] ?: "未找到匹配方法"}）"
     }
-    return ScanIssue(failed, if (failed) "未定位到任何已启用的预设方法，已保留原适配配置。\n$detail" else detail)
+    val sourceWarning = if (runtimeDump && missing.isNotEmpty())
+        "\n部分业务 DEX 未提取完整。请打开相关页面后重试，或在高级设置中启用内存映射扫描。" else ""
+    return ScanIssue(failed, if (failed) "未定位到任何已启用的预设方法，已保留原适配配置。\n$detail$sourceWarning"
+        else detail + sourceWarning)
 }

@@ -30,7 +30,6 @@ object SocialPresetCatalog {
             SocialPresets.YT_LAYOUT -> "Ladew;->b(Lalfi;)V"
             SocialPresets.YT_SHORTS_ADS -> "Laddk;->x()V"
             in SocialPresets.componentIds -> components
-            SocialPresets.YT_PREMIUM_MEASURE -> "Lcom/google/android/apps/youtube/app/red/presenter/CompactYpcOfferModuleView;->onMeasure(II)V"
             SocialPresets.YT_FULLSCREEN -> "Latws;->d([BLvhz;)V"
             SocialPresets.YT_PANEL -> SocialPresets.encode("Lakiy;->U(Lbdso;Lakih;ZZ)Lakij;",
                 mapOf("identifier" to "Lakno;->w(Lbdso;)Ljava/lang/String;"))

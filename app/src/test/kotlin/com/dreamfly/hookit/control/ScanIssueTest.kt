@@ -32,4 +32,11 @@ class ScanIssueTest {
         val auxiliary = preset.copy(id = "aux", presetId = "aux", action = HookAction.PRESET_AUX)
         assertNull(scanIssue(listOf(auxiliary, preset.copy(enabled = false)), emptyMap()))
     }
+
+    @Test fun anIncompleteRuntimeDumpExplainsThatItsBusinessImagesAreMissing() {
+        val issue = requireNotNull(scanIssue(listOf(preset), emptyMap(), runtimeDump = true))
+        assertTrue(issue.failed)
+        assertTrue(issue.detail.contains("业务 DEX 未提取完整"))
+        assertTrue(issue.detail.contains("内存映射扫描"))
+    }
 }

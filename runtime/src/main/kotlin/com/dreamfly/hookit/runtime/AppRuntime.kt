@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 /** Each process has an independent instance; no DexKit dependency or scan executes here. */
 object AppRuntime {
-    private val started = AtomicBoolean()
+    private val started = RuntimeStartupGate()
     val engaged get() = subscription != null
     private val invalid = AtomicBoolean()
     private val worker = ScheduledThreadPoolExecutor(1) { r ->
@@ -21,6 +21,7 @@ object AppRuntime {
     }.apply { removeOnCancelPolicy = true; setKeepAliveTime(30, TimeUnit.SECONDS); allowCoreThreadTimeOut(true) }
     private var monitorFuture: ScheduledFuture<*>? = null
     private var installFuture: ScheduledFuture<*>? = null
+    private var nativeRefreshFuture: ScheduledFuture<*>? = null
     private val monitorCadence = RuleMonitorCadence()
     private var nextReceiptAt = 0L
     private var receiptRevision = -1L
@@ -53,12 +54,25 @@ object AppRuntime {
     private var nativeModuleApk: String? = null
 
     fun start(app: Context, loader: ClassLoader, backend: HookBackend, source: SnapshotSource,
-        effective: AppProfile? = null, moduleApk: String? = null, hiddenPackages: Set<String> = emptySet()) {
+        effective: AppProfile? = null, moduleApk: String? = null, hiddenPackages: Set<String> = emptySet(),
+        initialProfile: AppProfile? = effective) {
         HostLoaders.add(loader)
-        if (!started.compareAndSet(false, true)) return
-        nativeModuleApk = moduleApk
-        globalStealthOverride = effective?.stealth
-        globalHiddenPackages = hiddenPackages
+        if (!started.begin {
+            nativeModuleApk = moduleApk
+            globalStealthOverride = effective?.stealth
+            globalHiddenPackages = hiddenPackages
+            // HostBootstrap has already decoded this snapshot. Apply only selected
+            // environment hooks before returning to the host lifecycle, removing
+            // the extra worker-queue window before a NativeActivity can sample.
+            // No app rule/extension is installed or marked ready by this step.
+            try {
+                val initialPolicy = processStealthPolicy(app.packageName, processName, initialProfile,
+                    globalStealthOverride, globalHiddenPackages)
+                if (initialPolicy.hardening) applyStealthPolicy(app, backend, initialPolicy)
+            } catch (error: Exception) { hardeningFailure.set(true); runCatching { hardeningFailed(error) } }
+            catch (error: LinkageError) { hardeningFailure.set(true); runCatching { hardeningFailed(error) } }
+            // Preparation failures must still reach the fresh configuration watch.
+        }) return
         fun initialize(attempt: Int) {
             var retry = false
             try {
@@ -96,11 +110,11 @@ object AppRuntime {
                 // A transient Binder/read failure before observation otherwise leaves started=true
                 // forever. Retrying the watch is safe: a failed initial read unregisters its listener.
                 if (retry) worker.schedule({ initialize(attempt + 1) }, 1, TimeUnit.SECONDS)
-                else if (subscription == null) started.set(false)
+                else if (subscription == null) started.retry()
             }
         }
-        // Cached fingerprints only skip the expensive verification path; initialization still runs
-        // off the host callback so profile decoding and hook registration cannot block startup.
+        // Fingerprint verification, rule installation and configuration observation stay
+        // asynchronous. The fresh watch value supersedes the startup-only policy above.
         worker.execute { initialize(0) }
     }
     private fun activate(
@@ -152,6 +166,11 @@ object AppRuntime {
         }
         if (source.read() != initial) { invalidate(); return }
         invalid.set(false)
+        // A current fingerprint can still accompany a partially adapted preset. Wake the host
+        // prompt without installing unresolved rules or changing the verification result.
+        if (!resolved.forcePresets && resolved.rules.any {
+                it.enabled && it.presetId != null && it.action != HookAction.PRESET_AUX && it.targetDescriptor == null
+            }) RuntimeDump.requestAdaptation()
         installNotBefore = android.os.SystemClock.elapsedRealtime() + resolved.delayMs
         readyToInstall = true
         if (resolved.delayMs == 0) install(app, loader, backend, resolved, 0)
@@ -187,11 +206,15 @@ object AppRuntime {
         // Reconcile native selection independently: optional features are intentionally
         // absent from proactiveDefaults and must still update when Java hooks stay unchanged.
         NativeHardening.reconcile(app, nativeModuleApk, stealth, ::hardeningFailed)
-        if (stealth.nativeMask != 0) NativeHardening.hookLoads(backend) { target, error ->
-            hardeningFailure.set(true)
-            if (!stealth.quiet) RuntimeLog.write("隐蔽性 Hook 安装失败：$target (${error.javaClass.simpleName}: ${error.message})")
+        // Independent of rule/fingerprint readiness: global-only or stealth-only
+        // processes still need to consume deferred native load notifications.
+        if (stealth.nativeMask != 0 && nativeRefreshFuture == null) {
+            nativeRefreshFuture = worker.scheduleWithFixedDelay({ NativeHardening.refreshPending() },
+                1, 1, TimeUnit.SECONDS)
+        } else if (stealth.nativeMask == 0) {
+            nativeRefreshFuture?.cancel(false)
+            nativeRefreshFuture = null
         }
-        else NativeHardening.unhookLoads()
         Hardening.updatePolicy(stealth, app.packageName)
         if (hardeningFeatures == selected) return
         hardening.forEach { runCatching { it.remove() } }
@@ -242,7 +265,6 @@ object AppRuntime {
                         progressed = installed.size > previous
                     }
                 }
-                if (stealth.nativeMask != 0) NativeHardening.refresh()
                 if (config.extensionSettings.records.enabled) extensionMonitor?.drain()?.forEach { (feature, line) ->
                     if (!invalid.get() && !stealth.quiet) DiagnosticLog.write(feature.logCategory, line, extension = feature, profileRevision = config.revision)
                 }

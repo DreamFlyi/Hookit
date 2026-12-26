@@ -7,13 +7,19 @@ data class PresetFeature(val category: String, val description: String)
 
 /** APK-specific recipes verified against reports and MT MCP Smali, plus signature-independent runtime recipes. */
 object PresetCatalog {
-    const val REVISION = 27
+    const val REVISION = 29
     /** Packages whose built-in recipes were retired. User-authored rules are retained during migration. */
     val retiredPackages: Set<String> = setOf("tv.danmaku.bili", "com.taobao.taobao", "com.jingdong.app.mall")
     /** Recipes that answer from more than the default process. */
     private val subprocessPackages = setOf("com.baidu.input_mi", "cn.wps.moffice_eng")
-    /** Their installed APK exposes only shell classes; locate features from the loaded host DEX. */
-    fun requiresRuntimeDex(pkg: String) = pkg in setOf("cn.com.langeasy.LangEasyLexis", "com.intsig.camscanner")
+    /** Packed builds need live DEX unless this exact version's named contracts were
+     * independently reviewed in a user-provided unpacked APK. Null/unknown builds
+     * retain scanning; this does not bypass the signer or installed APK fingerprint. */
+    fun requiresRuntimeDex(pkg: String, versionCode: Long? = null) = when (pkg) {
+        "cn.com.langeasy.LangEasyLexis" -> versionCode != 381L
+        "com.intsig.camscanner" -> true
+        else -> false
+    }
     private val retiredFeatures = mapOf(
         // The home top bar and the "more" list are host-owned navigation: collapsing them by view id
         // breaks the next release and leaves invisible click targets behind, so both page recipes are
@@ -43,9 +49,15 @@ object PresetCatalog {
         "cn.wps.moffice_eng" to setOf("wps-gate", "wps-pro", "wps-member-enable", "wps-privilege-member",
             "wps-basic-vip", "wps-identity-none", "wps-sorted-level", "wps-account-list", "wps-docer",
             "wps-ui-account-label", "wps-ui-tangram-label", "wps-ui-home-icon", "wps-data-root",
-            "wps-cache-data", "wps-identity"),
+            "wps-cache-data", "wps-identity",
+            // 26.12.1 起国际版权益列表从共享商品表根派生，旧的 EnVasPrivilegeUtil.b()
+            // 规则已退休；功能门改为按类形状跟随 g(String) 的方法改名。
+            "wps-en-list"),
         "com.intsig.camscanner" to setOf("cam-vip", "cam-identity", "cam-sync"),
-        "com.clover.daysmatter" to setOf("days-pro", "days-state"))
+        "com.clover.daysmatter" to setOf("days-pro", "days-state"),
+        // YouTube 21.49+ removed the named offer View. Its optional legacy
+        // helper now follows the component promotion switch instead.
+        SocialPresets.YOUTUBE to setOf(SocialPresets.YT_PREMIUM_MEASURE))
     private val legacyClipboardQuery = MethodQuery("b41.b", "f", "void", listOf("int"))
     internal val mailAdCompanionIds = setOf("mail-ad-aggregate", "mail-ad-contract", "mail-ad-book-home", "mail-ad-book-recommend")
     private val refreshedMethodRules = setOf("mail-ad-gate", "clipboard-save", "cam-new-card", "cam-no-ad", "cam-remove-ad",
@@ -57,6 +69,7 @@ object PresetCatalog {
         "cam-expire" to setOf("cam-vip"),
         "wps-identity-list" to setOf("wps-identity"),
         "lexis-trial" to setOf("lexis-product-trial"),
+        SocialPresets.YT_PREMIUM to setOf(SocialPresets.YT_PREMIUM_MEASURE),
     )
     private fun consolidate(profile: AppProfile, preset: AppPreset): AppProfile {
         val replacements = preset.rules.mapNotNull { recipe ->
@@ -206,17 +219,17 @@ object PresetCatalog {
             rule("days-truth", "本地会员功能", "会员", "统一底层购买状态，覆盖会员入口、状态显示与直接读取；保留宿主登录状态。", "com.clover.daysmatter.ds", "OooO0o0", "boolean",
                 listOf("android.app.Application"), listOf("PREFERENCE_NAME_LOCAL_PURCHASE"), HookAction.RETURN_BOOLEAN, "true")
         )),
-        AppPreset("cn.wps.moffice_eng", "WPS Office", "26.11.0", 1650,
+        AppPreset("cn.wps.moffice_eng", "WPS Office", "26.12.1", 1661,
             "643990878d3ca83952a5be5f3e58d9f8bb6cdc57bf0f228700212071c68db3d7",
             "本地会员功能与国际版权益解锁", listOf(
-            // 功能门禁需要覆盖两条数据链：
-            //   A. PrivilegeAssembly / KPrivilege（vip_pro_plus 等级体系）
-            //   B. EnVasPrivilegeUtil（wps_pro_vip / wps_premium_vip 国际版权益）
+            // 统一数据根：KPrivilege.g 同时返回 Pro+ 等级商品与国际版权益 SKU。
+            //   26.12.1 的 EnVasPrivilegeUtil.d()/f() 从这份商品表自然派生，因此删除旧的列表
+            //   叶子 Hook；仅保留 g(String) 类形状门覆盖未枚举的新权益 ID，短名再变也能自动适配。
 
-            // ---- A 链：商品表与特权 ----
+            // ---- 共享商品表与特权 ----
             // 商品表以 KPrivilege.g / CacheMgr.g 为入口；KPrivilege 的 listener 在替换后必须回调，
             // 否则 DocerPrivilegeImpl、JS Bridge 等等待回调的调用方会一直挂起。
-            rule("wps-merchandises", "商品表读取", "A 链数据", "同步商品查询返回 Pro+ 商品表并回调 listener。", "cn.wps.kprivilege.impl.KPrivilege", "g", "cn.wps.api.MerchandisesInfo",
+            rule("wps-merchandises", "商品表读取", "A 链数据", "同步商品查询返回 Pro+ 等级与国际版权益商品表并回调 listener。", "cn.wps.kprivilege.impl.KPrivilege", "g", "cn.wps.api.MerchandisesInfo",
                 listOf("java.lang.String", "cn.wps.api.PrivilegeListener"), listOf("getMerchandises call : "), HookAction.PRESET, ""),
             rule("wps-identity-async", "异步商品回调", "A 链数据", "异步商品查询直接回调伪造商品表，覆盖不走同步接口的链路。", "cn.wps.kprivilege.impl.KPrivilege", "d", "void",
                 listOf("java.lang.String", "cn.wps.api.PrivilegeListener"), listOf("getMerchandise"), HookAction.PRESET, ""),
@@ -245,15 +258,13 @@ object PresetCatalog {
             rule("wps-identity-callback", "身份（异步回调）", "A 链身份", "异步身份查询只回调 onSucceed(Pro+)，不执行宿主查询。", "cn.wpsx.module.communication.vas.service.impl.PrivilegeAssembly", "getIdentity", "void",
                 listOf("cn.wpsx.module.communication.vas.service.IPrivilegeAssembly\$IdentityCallback"), listOf("0"), HookAction.PRESET, ""),
 
-            // ---- B 链：国际版权益 ----
-            // EnVasPrivilegeUtil.b() 是国际版权益的唯一根：d()(Premium)/f()(Pro 或 Premium)/KEnVasAssembly
-            // 全部由它派生。A 链的 vip_pro_plus 不在这个命名空间里，所以必须单独作答。
-            rule("wps-en-list", "国际版权益列表", "B 链权益", "返回 wps_pro_vip / wps_premium_vip / AI 等国际版权益 ID，供所有派生判断使用。", "cn.wps.moffice.privilege.EnVasPrivilegeUtil", "b", "java.util.ArrayList",
-                listOf(), listOf(), HookAction.PRESET, ""),
-            rule("wps-en-feature", "国际版功能门", "B 链权益", "逐项权益查询直接放行，覆盖未枚举的 ID；只影响本地门禁。", "cn.wps.moffice.privilege.EnVasPrivilegeUtil", "e", "boolean",
+            // 国际版权益列表由 WpsUnlock.merchandises() 一并写入共享商品表。
+            // 26.12.1 把逐项门禁从 e(String) 改名为 g(String)；列为 CLASS_SHAPE 后，
+            // 只要同类里仍是 (String)Z，下一次 R8 再改名也能被 DexKit 唯一适配。
+            rule("wps-en-feature", "国际版功能门", "B 链权益", "逐项权益查询直接放行，覆盖未枚举的新 ID；只影响本地门禁。", "cn.wps.moffice.privilege.EnVasPrivilegeUtil", "g", "boolean",
                 listOf("java.lang.String"), listOf(), HookAction.RETURN_BOOLEAN, "true")
         )),
-        AppPreset("cn.com.langeasy.LangEasyLexis", "不背单词", "5.11.8", 375,
+        AppPreset("cn.com.langeasy.LangEasyLexis", "不背单词", "5.11.14", 381,
             "37e66b795d3adb2dabcb482474aa43ca8b41fb8fd010b13b16cc748fd5f5d4d0",
             "终身大会员本地判断（脱壳后的真实读点）", listOf(
             // 不安装特定加固 SDK 探针，避免触发宿主的入口完整性自检。
@@ -275,7 +286,7 @@ object PresetCatalog {
                 "cn.com.langeasy.LangEasyLexis.asynchttp.CoolHttpClientV3", "dealAccountExpire", "void",
                 listOf("int", "java.lang.String"), listOf(), HookAction.PRESET, ""),
 
-            // The host ships packed; these targets were rechecked in the unpacked 5.11.8 build and are
+            // The host ships packed; these targets were rechecked in the user-provided unpacked 5.11.14 build and are
             // the whole local membership chain: privilege bean → user bean → preferences.
             rule("lexis-quota-granted", "配额特权有效", "会员", "额度类特权（PDF、词单等）恒为已开通。", "cn.com.langeasy.LangEasyLexis.bean.Privileges\$QuotaPrivilege", "isGranted", "boolean",
                 listOf(), listOf(), HookAction.RETURN_BOOLEAN, "true"),

@@ -45,6 +45,13 @@ class WpsUnlockTest {
         assertEquals("vip", sku.b)
         assertEquals("WPS Pro+", sku.c)
         assertEquals(4102416000000L, sku.d)
+        // The shared root also feeds EnVasPrivilegeUtil.d()/f()/g(String) in 26.12.1.
+        val rights = info.b!!.mapNotNull { it.a }.toSet()
+        assertTrue(rights.containsAll(setOf(
+            "wps_pro_vip", "wps_pro_vip_mobile", "wps_premium_vip", "wps_premium_vip_mobile", "ai_slides_premium",
+        )))
+        assertTrue(info.b!!.filter { it.a?.startsWith("wps_") == true || it.a?.startsWith("ai_") == true }
+            .all { it.b == "vip" && it.d == 4102416000000L })
         // The list must carry real Merchandise instances; the host casts every element it reads.
         assertEquals(MerchandisesInfo.Merchandise::class.java, info.b!!.first()::class.java)
         assertTrue(info.a > 0)
@@ -66,15 +73,6 @@ class WpsUnlockTest {
         assertEquals("vip_pro_plus", callback.success)
         // IdentityCallback also has onFailed(String); the callback is resolved by name, never guessed.
         assertNull(callback.failure)
-    }
-
-    @Test fun internationalRightsListCoversBothProAndPremium() {
-        val rights = unlock().invoke("wps-en-list", null, emptyArray()) { error("host") } as List<*>
-        assertTrue(rights.contains("wps_pro_vip"))
-        assertTrue(rights.contains("wps_premium_vip"))
-        assertTrue(rights.contains("ai_slides_premium"))
-        // Both mobile namespaces are required by local feature gates.
-        assertTrue(rights.contains("wps_pro_vip_mobile") && rights.contains("wps_premium_vip_mobile"))
     }
 
     @Test fun unknownRulesNeverReplaceTheHostResult() {

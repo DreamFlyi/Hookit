@@ -10,7 +10,7 @@ class PresetCompatibilityTest {
 
     @Test fun everyCatalogRuleHasABoundedPolicyAndItsOriginalShapeRemainsValid() {
         val rules = PresetCatalog.entries.flatMap { it.rules }
-        assertEquals(95, rules.size)
+        assertEquals(93, rules.size)
         rules.forEach { rule ->
             assertTrue(rule.id, PresetCompatibility.owns(rule))
             val plan = PresetCompatibility.plan(rule)

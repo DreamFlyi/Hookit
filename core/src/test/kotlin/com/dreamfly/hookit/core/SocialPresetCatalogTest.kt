@@ -39,7 +39,7 @@ class SocialPresetCatalogTest {
 
     @Test fun allYoutubeOptionsHaveCompleteFixedBindingsAndShareOneComponentParser() {
         val preset = SocialPresets.entries.first { it.packageName == SocialPresets.YOUTUBE }
-        assertEquals(14, preset.rules.size)
+        assertEquals(13, preset.rules.size)
         assertTrue(preset.rules.all { SocialPresetCatalog.descriptor(it) != null })
         val componentRules = preset.rules.filter { it.id in SocialPresets.componentIds }
         assertEquals(8, componentRules.size)
@@ -49,10 +49,36 @@ class SocialPresetCatalogTest {
         assertEquals(setOf("main", "factory", "height", "touch", "serializer"), bindings.keys)
         val panel = preset.rules.first { it.id == SocialPresets.YT_PANEL }
         assertEquals(setOf("main", "identifier"), SocialPresets.bindings(panel.copy(descriptor = SocialPresetCatalog.descriptor(panel))).keys)
-        val measured = preset.rules.first { it.id == SocialPresets.YT_PREMIUM_MEASURE }
-        assertEquals(measured.query, MethodSignature.parse(requireNotNull(SocialPresetCatalog.descriptor(measured))))
+        assertTrue(preset.rules.none { it.id == SocialPresets.YT_PREMIUM_MEASURE })
         val forced = AppProfile(preset.packageName, forcePresets = true,
             rules = preset.rules.map { it.copy(enabled = true, descriptor = SocialPresetCatalog.descriptor(it)) })
         ProfileCodec.decode(ProfileCodec.encode(forced)).also { assertEquals(forced, it) }
+    }
+
+    @Test fun legacyPremiumMeasureMergesIntoThePromotionRootWithoutRequiringADeletedView() {
+        val root = SocialPresets.entries.last().rules.single { it.id == SocialPresets.YT_PREMIUM }
+        val legacy = root.copy(id = SocialPresets.YT_PREMIUM_MEASURE, presetId = SocialPresets.YT_PREMIUM_MEASURE,
+            name = "Premium 推广横幅", enabled = true, query = MethodQuery(SocialPresets.PREMIUM_OFFER_VIEW,
+                "onMeasure", "void", listOf("int", "int")),
+            descriptor = "Lcom/google/android/apps/youtube/app/red/presenter/CompactYpcOfferModuleView;->onMeasure(II)V")
+        val disabledRoot = root.copy(enabled = false, descriptor = SocialPresetCatalog.descriptor(root))
+        val custom = AppRule("custom-measure", "我的测量观察", query = legacy.query)
+        val profile = AppProfile(SocialPresets.YOUTUBE, rules = listOf(disabledRoot, legacy, custom))
+        val migrated = PresetCatalog.migrateRetired(profile)
+        assertTrue(migrated.rules.none { it.presetId == SocialPresets.YT_PREMIUM_MEASURE })
+        assertTrue(migrated.rules.single { it.id == root.id }.enabled)
+        assertEquals(disabledRoot.descriptor, migrated.rules.single { it.id == root.id }.descriptor)
+        assertEquals(custom, migrated.rules.single { it.presetId == null })
+        val merged = PresetCatalog.merge(profile)
+        assertTrue(merged.rules.none { it.id == SocialPresets.YT_PREMIUM_MEASURE })
+        assertTrue(merged.rules.single { it.id == root.id }.enabled)
+        assertEquals(merged, ProfileCodec.decode(ProfileCodec.encode(merged)))
+    }
+
+    @Test fun aDisabledLegacyMeasureNeverEnablesADisabledPromotionRoot() {
+        val root = SocialPresets.entries.last().rules.single { it.id == SocialPresets.YT_PREMIUM }.copy(enabled = false)
+        val legacy = root.copy(id = SocialPresets.YT_PREMIUM_MEASURE, presetId = SocialPresets.YT_PREMIUM_MEASURE)
+        val migrated = PresetCatalog.migrateRetired(AppProfile(SocialPresets.YOUTUBE, rules = listOf(root, legacy)))
+        assertFalse(migrated.rules.single().enabled)
     }
 }

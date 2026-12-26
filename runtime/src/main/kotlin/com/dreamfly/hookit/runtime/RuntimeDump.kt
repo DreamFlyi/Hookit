@@ -34,7 +34,10 @@ object RuntimeDump {
             Bundle().apply { putString("session", adaptationSession) }) ?: return false
         val token = data.getString("token")
         if (token == null) {
-            if (!data.getBoolean("waiting")) adaptationPoll.complete(generation)
+            if (!data.getBoolean("waiting")) {
+                adaptationPoll.complete(generation)
+                DumpProgressUi.dismissAdaptation()
+            }
             return data.getBoolean("waiting")
         }
         prepareUi()
@@ -46,7 +49,10 @@ object RuntimeDump {
                 val response = context.contentResolver.call(DumpProtocol.URI, "adaptation", context.packageName, Bundle().apply {
                     putString("token", token); putString("action", action); putString("session", adaptationSession)
                 })
-                if (action == "cancel" && response != null && response.getString("token") == null) DumpProgressUi.dismiss(token)
+                if (response == null) throw IllegalStateException("适配服务暂不可用，请重试")
+                if (HostAdaptationActions.acceptedDismissal(action, true, response.getString("token"),
+                        response.getBoolean("dismissed"), response.getBoolean("waiting")))
+                    DumpProgressUi.dismiss(token)
             } finally { requestAdaptation() }
         }
         return !data.getBoolean("terminal") && !data.getBoolean("ready")
@@ -447,5 +453,3 @@ object RuntimeDump {
     /** Shared ceiling for explicit class preparation. */
     private const val PREPARE_BUDGET_MS = 6000L
 }
-
-

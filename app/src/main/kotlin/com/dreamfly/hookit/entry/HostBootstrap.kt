@@ -31,7 +31,12 @@ import com.dreamfly.hookit.platform.DiagnosticLog
  */
 internal object HostBootstrap {
     private val fallbackStarted = java.util.concurrent.atomic.AtomicBoolean()
+    private val attachInProgress = java.util.concurrent.atomic.AtomicBoolean()
+    private val attachAgain = java.util.concurrent.atomic.AtomicBoolean()
     private val channelWarned = java.util.concurrent.atomic.AtomicBoolean()
+    @Volatile private var pendingApp: Context? = null
+    @Volatile private var pendingLoader: ClassLoader? = null
+    @Volatile private var pendingModuleApk: String? = null
     @Volatile private var activityThreadMethod: java.lang.reflect.Method? = null
     @Volatile private var initialApplicationField: java.lang.reflect.Field? = null
     private val backend = object : HookBackend {
@@ -52,47 +57,75 @@ internal object HostBootstrap {
         // Packers can replace the loader between attachBaseContext and onCreate. Retain that
         // discovery even after both runtimes have registered their process-wide observers.
         HostLoaders.add(loader)
+        pendingApp = app
+        pendingLoader = loader
+        pendingModuleApk = moduleApk
         if (AppRuntime.engaged && RuntimeDump.engaged) return
-        if (app.packageName == Contract.DEMO_PACKAGE) {
-            runCatching { NativeHookDiagnostics.bindDemo(loader, moduleApk) }
-                .onFailure { RuntimeLog.write("演示宿主 Native Hook 自检入口绑定失败：${it.message}") }
+        // attachBaseContext, onCreate, and the fallback worker may arrive together. Only one
+        // caller should decode remote preferences and initialize the process runtimes at a time.
+        // Preserve one coalesced retry so a framework-ready signal cannot be lost at this boundary.
+        if (!attachInProgress.compareAndSet(false, true)) {
+            attachAgain.set(true)
+            return
         }
-        val source = runCatching { HostFramework.source(app.packageName) }.getOrNull()
-        // The extraction session needs the per-app Dump and stealth policy. Decoding the stored
-        // profile here is a checksummed string read, and a failure simply means "use defaults".
-        val profile = runCatching { source?.read()?.let(ProfileCodec::decode) }.getOrNull()
-            ?.takeIf { it.packageName == app.packageName }
-        val global = runCatching { HostFramework.globalStealth() }.getOrNull()
-        val effective = profile?.let { it.copy(stealth = global?.appStealth(app.packageName) ?: it.stealth) }
-        val runtimeConfig = effective ?: global?.appStealth(app.packageName)?.let {
-            AppProfile(app.packageName, stealth = it)
-        }
-        // Rule installation and the extraction session are independent: a throw from either
-        // bootstrap used to abort the whole lifecycle callback, leaving the host looking like
-        // it never started (rules dead, "等待宿主" forever, no scan dialog). Isolate them.
-        // AppRuntime retains this argument as a process-wide global override. Without a global
-        // policy it must decode each fresh per-app profile, rather than freezing its startup
-        // stealth settings and ignoring subsequent updates from the configuration observer.
-        val globalRuntimeConfig = runtimeConfig.takeIf { global != null }
-        DiagnosticLog.bind(app, StealthPolicy.of(runtimeConfig?.stealth ?: global?.appStealth(app.packageName) ?: AppStealth()))
-        runCatching { source?.let { AppRuntime.start(app, loader, backend, it, globalRuntimeConfig, moduleApk, global?.hiddenPackages.orEmpty()) } }
-            .onFailure { RuntimeLog.write("规则引擎启动失败：${it.javaClass.simpleName}: ${it.message}") }
-        runCatching {
-            val requests = HostFramework.dumpRequests(app.packageName)
-            if (requests == null && channelWarned.compareAndSet(false, true))
-                RuntimeLog.write("远程配置通道尚未就绪，Dump 请求将在通道可用后读取", "WARN")
-            RuntimeDump.start(app, loader, moduleApk, runtimeConfig, requests) {
-                HostFramework.dumpRequests(app.packageName)
+        try {
+            if (AppRuntime.engaged && RuntimeDump.engaged) return
+            if (app.packageName == Contract.DEMO_PACKAGE) {
+                runCatching { NativeHookDiagnostics.bindDemo(loader, moduleApk) }
+                    .onFailure { RuntimeLog.write("演示宿主 Native Hook 自检入口绑定失败：${it.message}") }
             }
-        }.onFailure { RuntimeLog.write("Dump 会话启动失败：${it.javaClass.simpleName}: ${it.message}") }
+            val source = runCatching { HostFramework.source(app.packageName) }.getOrNull()
+            // The extraction session needs the per-app Dump and stealth policy. Decoding the stored
+            // profile here is a checksummed string read, and a failure simply means "use defaults".
+            val profile = runCatching { source?.read()?.let(ProfileCodec::decode) }.getOrNull()
+                ?.takeIf { it.packageName == app.packageName }
+            val global = runCatching { HostFramework.globalStealth() }.getOrNull()
+            val effective = profile?.let { it.copy(stealth = global?.appStealth(app.packageName) ?: it.stealth) }
+            val runtimeConfig = effective ?: global?.appStealth(app.packageName)?.let {
+                AppProfile(app.packageName, stealth = it)
+            }
+            // Rule installation and the extraction session are independent: a throw from either
+            // bootstrap used to abort the whole lifecycle callback, leaving the host looking like
+            // it never started (rules dead, "等待宿主" forever, no scan dialog). Isolate them.
+            // AppRuntime retains this argument as a process-wide global override. Without a global
+            // policy it must decode each fresh per-app profile, rather than freezing its startup
+            // stealth settings and ignoring subsequent updates from the configuration observer.
+            val globalRuntimeConfig = runtimeConfig.takeIf { global != null }
+            DiagnosticLog.bind(app, StealthPolicy.of(runtimeConfig?.stealth ?: global?.appStealth(app.packageName) ?: AppStealth()))
+            runCatching { source?.let { AppRuntime.start(app, loader, backend, it, globalRuntimeConfig, moduleApk,
+                global?.hiddenPackages.orEmpty(), initialProfile = profile) } }
+                .onFailure { RuntimeLog.write("规则引擎启动失败：${it.javaClass.simpleName}: ${it.message}") }
+            runCatching {
+                val requests = HostFramework.dumpRequests(app.packageName)
+                if (requests == null && channelWarned.compareAndSet(false, true))
+                    RuntimeLog.write("远程配置通道尚未就绪，Dump 请求将在通道可用后读取", "WARN")
+                RuntimeDump.start(app, loader, moduleApk, runtimeConfig, requests) {
+                    HostFramework.dumpRequests(app.packageName)
+                }
+            }.onFailure { RuntimeLog.write("Dump 会话启动失败：${it.javaClass.simpleName}: ${it.message}") }
+        } finally {
+            attachInProgress.set(false)
+            if (attachAgain.getAndSet(false)) {
+                val retryApp = pendingApp
+                val retryLoader = pendingLoader
+                val retryModuleApk = pendingModuleApk
+                if (retryApp != null && retryLoader != null && retryModuleApk != null &&
+                    !(AppRuntime.engaged && RuntimeDump.engaged)) {
+                    attach(retryApp, retryLoader, retryModuleApk)
+                }
+            }
+        }
     }
 
     /** Bounded fallback for hosts whose Application lifecycle never reaches the module callback. */
     fun fallback(moduleApk: String) {
+        pendingModuleApk = moduleApk
         if (!fallbackStarted.compareAndSet(false, true)) return
         val thread = Thread({
             var attached = false
-            repeat(90) {
+            val deadline = android.os.SystemClock.elapsedRealtime() + 90_000L
+            var delayMs = 1_000L
+            while (android.os.SystemClock.elapsedRealtime() < deadline) {
                 if (AppRuntime.engaged && RuntimeDump.engaged) return@Thread
                 val app = currentApplication()
                 if (app != null) {
@@ -116,17 +149,27 @@ internal object HostBootstrap {
                         if (AppRuntime.engaged && RuntimeDump.engaged) return@Thread
                     }
                 }
+                val remaining = deadline - android.os.SystemClock.elapsedRealtime()
+                if (remaining <= 0L) break
                 try {
-                    Thread.sleep(1_000)
+                    Thread.sleep(minOf(delayMs, remaining))
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     return@Thread
                 }
+                delayMs = (delayMs * 2).coerceAtMost(12_000L)
             }
             RuntimeLog.write("90 秒内未取得宿主 Application 或远程配置通道，DEX 提取可能无法启动")
         }, "Hookit-bootstrap")
         thread.isDaemon = true
         thread.start()
+    }
+
+    /** The framework handle can arrive after lifecycle registration, so retry immediately then. */
+    fun frameworkReady() {
+        val moduleApk = pendingModuleApk ?: return
+        val app = currentApplication() ?: return
+        app.classLoader?.let { attach(app, it, moduleApk) }
     }
 
     private fun currentApplication(): Application? = runCatching {

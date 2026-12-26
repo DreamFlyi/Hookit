@@ -4,6 +4,8 @@
 #include "safe_string.h"
 #include "native_bounds.h"
 #include "native_slot_lifetime.h"
+#include "native_relocations.h"
+#include "native_refresh_requests.h"
 
 #include <jni.h>
 #include <algorithm>
@@ -77,6 +79,13 @@ struct Configuration : NativePolicy {
 };
 std::shared_ptr<const Configuration> current_policy;
 std::mutex install_mutex;
+hookit::NativeRefreshRequests load_requests;
+thread_local bool installing_redirects = false;
+struct InstallationScope {
+    bool previous = installing_redirects;
+    InstallationScope() { installing_redirects = true; }
+    ~InstallationScope() { installing_redirects = previous; }
+};
 // Observable counters for the manager log: what the native layer redirected and rewrote.
 struct HardeningStats {
     std::atomic<uint64_t> refreshes{0};
@@ -674,7 +683,9 @@ bool write_slot(uintptr_t slot, void* value, const std::vector<MappingProtection
     if (page_size <= 0) return false;
     const uintptr_t page = slot & ~(static_cast<uintptr_t>(page_size) - 1);
     const int protection = mapping_protection(slot, mappings);
-    if (!(protection & PROT_READ)) return false;
+    if (!hookit::import_slot_is_data((protection & PROT_READ) != 0, (protection & PROT_EXEC) != 0)) return false;
+    void** entry = reinterpret_cast<void**>(slot);
+    if (__atomic_load_n(entry, __ATOMIC_ACQUIRE) == value) return true;
     const bool changed = !(protection & PROT_WRITE);
     if (changed && result(raw(SYS_mprotect, page, static_cast<unsigned long>(page_size), protection | PROT_WRITE)) < 0) return false;
     struct RestoreProtection {
@@ -682,14 +693,22 @@ bool write_slot(uintptr_t slot, void* value, const std::vector<MappingProtection
         long size;
         int protection;
         bool changed;
-        ~RestoreProtection() {
+        bool restore() {
+            if (!changed) return true;
             const int saved = errno;
-            if (changed && raw(SYS_mprotect, page, static_cast<unsigned long>(size), protection) < 0)
+            const bool restored = raw(SYS_mprotect, page, static_cast<unsigned long>(size), protection) >= 0;
+            if (restored) changed = false;
+            else {
+                // Keep this exceptional state visible instead of treating a
+                // still-writable RELRO page as a successfully refreshed slot.
+                enabled.store(0, std::memory_order_release);
                 stats.failures.fetch_add(1, std::memory_order_relaxed);
+            }
             errno = saved;
+            return restored;
         }
+        ~RestoreProtection() { restore(); }
     } restore{page, page_size, protection, changed};
-    void** entry = reinterpret_cast<void**>(slot);
     void* previous = __atomic_load_n(entry, __ATOMIC_ACQUIRE);
     if (previous != value) {
         const auto saved = redirected_slots.find(slot);
@@ -703,23 +722,26 @@ bool write_slot(uintptr_t slot, void* value, const std::vector<MappingProtection
         }
         __atomic_store_n(entry, value, __ATOMIC_RELEASE);
     }
-    return true;
+    return restore.restore();
 }
 
-void read_mapping_protections(std::vector<MappingProtection>& ranges) {
+bool read_mapping_protections(std::vector<MappingProtection>& ranges) {
     long opened;
     do { opened = raw(SYS_openat, AT_FDCWD, pointer("/proc/self/maps"), O_RDONLY | O_CLOEXEC); }
     while (opened == -EINTR);
-    if (opened < 0) return;
+    if (opened < 0) return false;
     Fd file(static_cast<int>(opened));
     std::string text;
     char buffer[16384];
+    bool complete = false;
     while (text.size() <= hookit::kMaxMaps) {
         const long count = result(raw(SYS_read, file.get(), pointer(buffer), sizeof(buffer)));
         if (count < 0 && errno == EINTR) continue;
-        if (count <= 0) break;
+        if (count <= 0) { complete = count == 0; break; }
+        if (static_cast<size_t>(count) > hookit::kMaxMaps - text.size()) return false;
         text.append(buffer, static_cast<size_t>(count));
     }
+    if (!complete) return false;
     size_t start = 0;
     while (start < text.size()) {
         size_t end = text.find('\n', start);
@@ -734,9 +756,10 @@ void read_mapping_protections(std::vector<MappingProtection>& ranges) {
         }
         start = end + 1;
     }
+    return !ranges.empty();
 }
 
-void patch_module(const ModuleView& module, const std::vector<MappingProtection>& mappings) {
+bool patch_module(const ModuleView& module, const std::vector<MappingProtection>& mappings) {
     const ElfW(Dyn)* dynamic = nullptr;
     size_t dynamic_count = 0;
     for (ElfW(Half) index = 0; index < module.phnum; ++index) {
@@ -751,63 +774,85 @@ void patch_module(const ModuleView& module, const std::vector<MappingProtection>
             dynamic_count = count;
         }
     }
-    if (dynamic == nullptr) return;
+    if (dynamic == nullptr) return true;
     const ElfW(Sym)* symtab = nullptr;
     const char* strtab = nullptr;
     size_t strsz = 0;
-    const ElfW(Rela)* jmprel = nullptr;
+    const void* jmprel = nullptr;
     size_t pltrelsz = 0;
     ElfW(Addr) pltrel = 0;
+    const ElfW(Rel)* rel = nullptr;
+    size_t relsz = 0;
+    size_t relent = sizeof(ElfW(Rel));
     const ElfW(Rela)* rela = nullptr;
     size_t relasz = 0;
+    size_t relaent = sizeof(ElfW(Rela));
     for (size_t index = 0; index < dynamic_count && dynamic[index].d_tag != DT_NULL; ++index) {
         const auto value = dynamic[index].d_un.d_ptr;
         switch (dynamic[index].d_tag) {
             case DT_SYMTAB: symtab = reinterpret_cast<const ElfW(Sym)*>(module.relocated(value)); break;
             case DT_STRTAB: strtab = reinterpret_cast<const char*>(module.relocated(value)); break;
             case DT_STRSZ: strsz = static_cast<size_t>(value); break;
-            case DT_JMPREL: jmprel = reinterpret_cast<const ElfW(Rela)*>(module.relocated(value)); break;
+            case DT_JMPREL: jmprel = reinterpret_cast<const void*>(module.relocated(value)); break;
             case DT_PLTRELSZ: pltrelsz = static_cast<size_t>(value); break;
             case DT_PLTREL: pltrel = value; break;
+            case DT_REL: rel = reinterpret_cast<const ElfW(Rel)*>(module.relocated(value)); break;
+            case DT_RELSZ: relsz = static_cast<size_t>(value); break;
+            case DT_RELENT: relent = static_cast<size_t>(value); break;
             case DT_RELA: rela = reinterpret_cast<const ElfW(Rela)*>(module.relocated(value)); break;
             case DT_RELASZ: relasz = static_cast<size_t>(value); break;
+            case DT_RELAENT: relaent = static_cast<size_t>(value); break;
             default: break;
         }
     }
     if (symtab == nullptr || strtab == nullptr || strsz == 0 || strsz > 64 * 1024 * 1024 ||
         reinterpret_cast<uintptr_t>(symtab) % alignof(ElfW(Sym)) != 0 ||
-        !module.contains(reinterpret_cast<uintptr_t>(strtab), strsz)) return;
+        !module.contains(reinterpret_cast<uintptr_t>(strtab), strsz)) return true;
     const size_t symbols = reinterpret_cast<uintptr_t>(strtab) > reinterpret_cast<uintptr_t>(symtab)
         ? (reinterpret_cast<uintptr_t>(strtab) - reinterpret_cast<uintptr_t>(symtab)) / sizeof(ElfW(Sym)) : 0;
     if (symbols == 0 || symbols > 64 * 1024 * 1024 / sizeof(ElfW(Sym)) ||
-        !module.contains(reinterpret_cast<uintptr_t>(symtab), symbols * sizeof(ElfW(Sym)))) return;
-    auto patch_table = [&](const ElfW(Rela)* table, size_t size) {
-        if (table == nullptr || size < sizeof(ElfW(Rela)) || size > 64 * 1024 * 1024 ||
-            size % sizeof(ElfW(Rela)) != 0 || reinterpret_cast<uintptr_t>(table) % alignof(ElfW(Rela)) != 0 ||
-            !module.contains(reinterpret_cast<uintptr_t>(table), size)) return;
-        const size_t count = size / sizeof(ElfW(Rela));
-        for (size_t index = 0; index < count; ++index) {
-            const auto type = HOOKIT_R_TYPE(table[index].r_info);
-            if (type != kRelocationJumpSlot && type != kRelocationGlobDat) continue;
-            const size_t symbol = HOOKIT_R_SYM(table[index].r_info);
-            if (symbol == 0 || symbol >= symbols) continue;
+        !module.contains(reinterpret_cast<uintptr_t>(symtab), symbols * sizeof(ElfW(Sym)))) return true;
+    bool complete = true;
+    auto patch_table = [&](const auto* table, size_t size) {
+        hookit::visit_relocations(table, size,
+          [&](uintptr_t address, size_t bytes) { return module.contains(address, bytes); },
+          [&](const auto& relocation) {
+            const auto type = HOOKIT_R_TYPE(relocation.r_info);
+            if (type != kRelocationJumpSlot && type != kRelocationGlobDat) return;
+            const size_t symbol = HOOKIT_R_SYM(relocation.r_info);
+            if (symbol == 0 || symbol >= symbols || symtab[symbol].st_shndx != SHN_UNDEF) return;
             const size_t name_offset = symtab[symbol].st_name;
-            if (name_offset == 0 || name_offset >= strsz) continue;
+            if (name_offset == 0 || name_offset >= strsz) return;
             const char* name = strtab + name_offset;
             // Never let strcmp run past a malformed string table.
-            if (std::memchr(name, '\0', strsz - name_offset) == nullptr) continue;
+            if (std::memchr(name, '\0', strsz - name_offset) == nullptr) return;
             for (const Redirect& redirect : kRedirects) {
                 if (*redirect.real == nullptr || std::strcmp(name, redirect.name) != 0) continue;
                 uintptr_t slot = 0;
-                if (!hookit::add_address(module.bias, static_cast<uintptr_t>(table[index].r_offset), slot) ||
+                if (!hookit::add_address(module.bias, static_cast<uintptr_t>(relocation.r_offset), slot) ||
                     !module.contains(slot, sizeof(void*)) || (slot & (sizeof(void*) - 1)) != 0) continue;
-                write_slot(slot, redirect.proxy, mappings);
+                const int protection = mapping_protection(slot, mappings);
+                // Code targets are a permanent rejection, not retryable work.
+                // A newly loaded data slot missing from the maps snapshot or a
+                // temporary mprotect failure must keep this request pending.
+                if (protection & PROT_EXEC) continue;
+                if (!(protection & PROT_READ) || !write_slot(slot, redirect.proxy, mappings)) {
+                    complete = false;
+                    stats.failures.fetch_add(1, std::memory_order_relaxed);
+                }
             }
-        }
+          });
     };
     // REL and RELA have different strides; never reinterpret an ARM32 REL table as RELA.
-    if (pltrel == DT_RELA) patch_table(jmprel, pltrelsz);
-    patch_table(rela, relasz);
+    if (relent == sizeof(ElfW(Rel))) {
+        if (pltrel == DT_REL) patch_table(static_cast<const ElfW(Rel)*>(jmprel), pltrelsz);
+        patch_table(rel, relsz);
+    }
+    if (relaent == sizeof(ElfW(Rela))) {
+        if (pltrel == DT_RELA) patch_table(static_cast<const ElfW(Rela)*>(jmprel), pltrelsz);
+        patch_table(rela, relasz);
+    }
+    return complete;
 }
 
 void restore_slots() {
@@ -834,22 +879,28 @@ void restore_slots() {
 }
 
 void refresh_redirects() {
+    const auto generation = load_requests.snapshot();
     const auto policy = std::atomic_load(&current_policy);
     if (!policy || !(enabled.load(std::memory_order_acquire) & hookit::kAll)) return;
     std::vector<MappingProtection> mappings;
-    read_mapping_protections(mappings);
+    if (!read_mapping_protections(mappings)) {
+        stats.failures.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
     stats.refreshes.fetch_add(1, std::memory_order_relaxed);
     struct Scope {
         const NativePolicy* policy;
         const std::vector<MappingProtection>* mappings;
         bool collect_ranges;
+        bool complete = true;
         hookit::LoadedModuleRanges<uintptr_t> live;
-    } scope{policy.get(), &mappings, !redirected_slots.empty(), {}};
+    } scope{policy.get(), &mappings, !redirected_slots.empty(), true, {}};
     const int iteration = real_iterate([](dl_phdr_info* info, size_t size, void* opaque) -> int {
         auto& context = *static_cast<Scope*>(opaque);
         if (info == nullptr || size < offsetof(dl_phdr_info, dlpi_phnum) + sizeof(info->dlpi_phnum) ||
             info->dlpi_phdr == nullptr || info->dlpi_phnum == 0 || info->dlpi_phnum > 128) {
             context.live.invalidate();
+            context.complete = false;
             return 0;
         }
         ModuleView module{static_cast<uintptr_t>(info->dlpi_addr), info->dlpi_phdr, info->dlpi_phnum};
@@ -865,7 +916,7 @@ void refresh_redirects() {
         try {
             if (skipped_module(info->dlpi_name, *context.policy)) return 0;
             stats.modules.fetch_add(1, std::memory_order_relaxed);
-            patch_module(module, *context.mappings);
+            if (!patch_module(module, *context.mappings)) context.complete = false;
         } catch (...) {
             context.live.invalidate();
             enabled.store(0, std::memory_order_release);
@@ -875,6 +926,30 @@ void refresh_redirects() {
         return 0;
     }, &scope);
     scope.live.erase_unloaded(redirected_slots, iteration == 0);
+    load_requests.complete(generation, iteration == 0 && scope.complete);
+}
+
+void native_module_loaded(const char*, void*) noexcept {
+    struct PreserveErrno {
+        int value = errno;
+        ~PreserveErrno() { errno = value; }
+    } preserve_errno;
+    // Loader notifications can re-enter while resolve_redirects uses dlopen, or
+    // race an explicit refresh holding install_mutex. Never wait under a loader
+    // callback: the owner is already scanning the current loaded-module set.
+    if (enabled.load(std::memory_order_acquire) == 0 ||
+        configuration_process.load(std::memory_order_acquire) != raw(SYS_getpid)) return;
+    load_requests.request();
+    if (installing_redirects) return;
+    try {
+        std::unique_lock<std::mutex> lock(install_mutex, std::try_to_lock);
+        if (!lock.owns_lock()) return;
+        InstallationScope scope;
+        refresh_redirects();
+    } catch (...) {
+        enabled.store(0, std::memory_order_release);
+        stats.failures.fetch_add(1, std::memory_order_relaxed);
+    }
 }
 
 bool resolve_redirects() {
@@ -916,9 +991,11 @@ Java_com_dreamfly_hookit_runtime_NativeMemory_configureHardening(
     }
     try {
     std::lock_guard<std::mutex> lock(install_mutex);
+    InstallationScope scope;
     // Policy changes deactivate the proxies before replacing configuration. Import slots are
     // only redirected again after the new policy is published.
     enabled.store(0, std::memory_order_release);
+    hookit::set_native_module_observer(nullptr);
     std::atomic_store(&current_policy, std::shared_ptr<const Configuration>{});
     restore_slots();
     if (requested == 0) return 0;
@@ -939,17 +1016,14 @@ Java_com_dreamfly_hookit_runtime_NativeMemory_configureHardening(
         }
         if (hidden == nullptr) return -EINVAL;
         const auto hidden_length = env->GetArrayLength(hidden);
-        if (hidden_length > 256) return -EINVAL;
+        if (hidden_length > static_cast<jsize>(hookit::kMaxHiddenPackages)) return -EINVAL;
         for (jsize index = 0; index < hidden_length; ++index) {
             auto value = static_cast<jstring>(env->GetObjectArrayElement(hidden, index));
             if (env->ExceptionCheck()) return -ENOMEM;
             std::string package;
             const bool read = read_string(env, value, package);
             if (value != nullptr) env->DeleteLocalRef(value);
-            // Package names only: a letter, then letters, digits, underscores and dots.
-            const bool valid = read && package.size() <= 255 && !package.empty() &&
-                ((package[0] >= 'a' && package[0] <= 'z') || (package[0] >= 'A' && package[0] <= 'Z')) &&
-                package.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.", 1) == std::string::npos;
+            const bool valid = read && hookit::valid_package_name(package);
             if (!valid) return -EINVAL;
             policy->hidden_packages.push_back(std::move(package));
         }
@@ -972,34 +1046,61 @@ Java_com_dreamfly_hookit_runtime_NativeMemory_configureHardening(
         policy_generation.fetch_add(1, std::memory_order_acq_rel);
         std::atomic_store(&current_policy, std::shared_ptr<const Configuration>(std::move(policy)));
         enabled.store(applied, std::memory_order_release);
+        hookit::set_native_module_observer(native_module_loaded);
+        // A failed initial maps snapshot also needs the pending-only worker to
+        // retry, even when no further dlopen notification arrives in this host.
+        load_requests.request();
         refresh_redirects();
         return enabled.load(std::memory_order_acquire);
     } catch (const std::bad_alloc&) { enabled.store(0, std::memory_order_release); return -ENOMEM; }
     catch (...) { enabled.store(0, std::memory_order_release); return -EFAULT; }
 }
 
-extern "C" JNIEXPORT void JNICALL
-Java_com_dreamfly_hookit_runtime_NativeMemory_refreshNativeHooks(JNIEnv*, jobject) {
-    if (configuration_process.load(std::memory_order_acquire) != raw(SYS_getpid)) return;
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_dreamfly_hookit_runtime_NativeMemory_nativeModuleNotificationsAvailable(JNIEnv*, jobject) {
+    const auto api = hookit::framework_native_api();
+    return api.version == hookit::kNativeApiVersion && api.hook_func != nullptr ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_dreamfly_hookit_runtime_NativeMemory_refreshPendingNativeHooks(JNIEnv*, jobject, jboolean force_scan) {
+    if (configuration_process.load(std::memory_order_acquire) != raw(SYS_getpid)) return -ECHILD;
+    if (enabled.load(std::memory_order_acquire) == 0) {
+        // OFF clears the policy. A published policy with disabled proxies means
+        // an exceptional refresh failed open and needs an explicit diagnosis.
+        return std::atomic_load(&current_policy) ? -EIO : 0;
+    }
+    // Fallback uses the existing worker instead of hooking two more ART methods.
+    // It is eventual refresh, not a guarantee before constructors or the first native call.
+    if (force_scan == JNI_TRUE) load_requests.request();
+    if (!load_requests.pending()) return 0;
     try {
         std::lock_guard<std::mutex> lock(install_mutex);
+        InstallationScope scope;
+        // A policy may have been intentionally switched OFF after the optimistic check.
+        if (enabled.load(std::memory_order_acquire) == 0)
+            return std::atomic_load(&current_policy) ? -EIO : 0;
+        if (!load_requests.pending()) return 0;
         refresh_redirects();
     } catch (...) {
         enabled.store(0, std::memory_order_release);
         stats.failures.fetch_add(1, std::memory_order_relaxed);
     }
+    return enabled.load(std::memory_order_acquire) != 0 ? 1 : -EIO;
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_dreamfly_hookit_runtime_NativeMemory_hardeningStats(JNIEnv* env, jobject) {
-    char text[192];
-    std::snprintf(text, sizeof(text), "refreshes=%llu modules=%llu slots=%llu rewrites=%llu failures=%llu maps=%llu smaps=%llu unix=%llu",
+    char text[320];
+    std::snprintf(text, sizeof(text), "refreshes=%llu modules=%llu slots=%llu rewrites=%llu failures=%llu maps=%llu smaps=%llu unix=%llu refresh_requests=%llu pending=%d active=%d",
         static_cast<unsigned long long>(stats.refreshes.load()), static_cast<unsigned long long>(stats.modules.load()),
         static_cast<unsigned long long>(stats.slots.load()), static_cast<unsigned long long>(stats.rewrites.load()),
         static_cast<unsigned long long>(stats.failures.load()),
         static_cast<unsigned long long>(stats.views[static_cast<size_t>(hookit::ProcKind::Maps)].load()),
         static_cast<unsigned long long>(stats.views[static_cast<size_t>(hookit::ProcKind::Smaps)].load()),
-        static_cast<unsigned long long>(stats.views[static_cast<size_t>(hookit::ProcKind::NetUnix)].load()));
+        static_cast<unsigned long long>(stats.views[static_cast<size_t>(hookit::ProcKind::NetUnix)].load()),
+        static_cast<unsigned long long>(load_requests.snapshot()), load_requests.pending() ? 1 : 0,
+        enabled.load(std::memory_order_acquire));
     return env->NewStringUTF(text);
 }
 

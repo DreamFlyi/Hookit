@@ -28,7 +28,7 @@ class HiddenPackagePathsTest {
 
     @Test fun builtInRiskyCatalogIsWellFormedAndHiddenByDefault() {
         val risky = HardeningMarks.riskyPackages
-        assertEquals(126, risky.size)
+        assertEquals(128, risky.size)
         assertTrue(risky.all { it.matches(GlobalStealthSettings.PACKAGE_NAME) })
         assertEquals(risky.size, HardeningMarks.riskyPackageGroups.sumOf { it.second.size })
         assertTrue(risky.containsAll(listOf("com.omarea.vtools", "moe.shizuku.privileged.api", "com.topjohnwu.magisk",

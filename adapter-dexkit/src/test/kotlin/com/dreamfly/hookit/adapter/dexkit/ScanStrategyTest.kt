@@ -38,7 +38,7 @@ class ScanStrategyTest {
     }
 
     @Test fun onlyExplicitTypedClassRolesMayRenameWithoutMethodStrings() {
-        val rule = rule("wps-en-list")
+        val rule = rule("wps-en-feature")
         val plan = ScanStrategy.plan(rule, true)
         assertEquals(PresetCompatibility.Kind.CLASS_SHAPE, plan.kind)
         assertTrue(plan.accepts(rule.query, rule.query.copy(methodName = "renamed")))

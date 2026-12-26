@@ -108,6 +108,50 @@ class ProfilePersistenceTest {
         assertFalse(prefs.disk.containsKey("dumpExportTree"))
     }
 
+    @Test fun hostReminderSuppressionSurvivesStoreReopeningAndHasAnExplicitReset() {
+        val prefs = FailingPreferences(mutableMapOf("profile:example.target" to ProfileCodec.encode(initial)), true, true)
+        HostPromptPreferences(prefs).setSuppressed("example.target", true)
+        assertEquals(setOf("example.target"), HostPromptPreferences(prefs).suppressed())
+        assertEquals(ProfileCodec.encode(initial), prefs.disk["profile:example.target"])
+        HostPromptPreferences(prefs).setSuppressed("example.target", false)
+        assertTrue(HostPromptPreferences(prefs).suppressed().isEmpty())
+        assertFalse(prefs.disk.containsKey("host-adaptation-suppressed:example.target"))
+    }
+
+    @Test fun failedReminderSuppressionDoesNotClaimTheChoiceWasSaved() {
+        val prefs = FailingPreferences(mutableMapOf(), false, true)
+        assertThrows(IllegalStateException::class.java) {
+            HostPromptPreferences(prefs).setSuppressed("example.target", true)
+        }
+        assertTrue(HostPromptPreferences(prefs).suppressed().isEmpty())
+        assertTrue(prefs.disk.isEmpty())
+    }
+
+    @Test fun failedReminderResetKeepsThePreviousDurableSuppression() {
+        val key = "host-adaptation-suppressed:example.target"
+        val prefs = FailingPreferences(mutableMapOf(key to "1"), false, true)
+        assertThrows(IllegalStateException::class.java) {
+            HostPromptPreferences(prefs).setSuppressed("example.target", false)
+        }
+        assertEquals(setOf("example.target"), HostPromptPreferences(prefs).suppressed())
+        assertEquals("1", prefs.disk[key])
+    }
+
+    @Test fun reminderPreferencesIgnoreDamagedOrUnrelatedValues() {
+        assertEquals(setOf("example.target"), HostPromptPreferences.decode(mapOf(
+            "host-adaptation-suppressed:example.target" to "1",
+            "host-adaptation-suppressed:example.other" to true,
+            "host-adaptation-suppressed:example..broken" to "1",
+            "host-adaptation-suppressed:example.no" to "0",
+            "profile:example.target" to "1",
+        )))
+        val prefs = FailingPreferences(mutableMapOf())
+        assertThrows(IllegalArgumentException::class.java) {
+            HostPromptPreferences(prefs).setSuppressed("example..broken", true)
+        }
+        assertTrue(prefs.disk.isEmpty())
+    }
+
     @Test fun aFailedRollbackStillRestoresMemoryAndExplicitlyReportsTheDiskFailure() {
         val prefs = FailingPreferences(mutableMapOf("profile" to "old"), false, false)
         val failure = assertThrows(IllegalStateException::class.java) { commitStoredText(prefs, "profile", "new") }

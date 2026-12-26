@@ -28,7 +28,9 @@ internal class SocialPresetHooks(private val config: AppProfile, private val loa
     internal data class HelperInstallation(val leases: List<HookLease>, val waiting: Boolean = false)
 
     @Synchronized fun installHelpers(backend: HookBackend, loaders: List<ClassLoader>): HelperInstallation {
-        if (!active.get() || config.packageName != SocialPresets.X || SocialPresets.X_PROMOTED !in enabled)
+        if (!active.get()) return HelperInstallation(emptyList())
+        if (config.packageName == SocialPresets.YOUTUBE) return installPremiumOffer(backend, loaders)
+        if (config.packageName != SocialPresets.X || SocialPresets.X_PROMOTED !in enabled)
             return HelperInstallation(emptyList())
         val rule = config.rules.first { it.id == SocialPresets.X_PROMOTED }
         val leases = mutableListOf<HookLease>()
@@ -59,6 +61,42 @@ internal class SocialPresetHooks(private val config: AppProfile, private val loa
             if (!resolved) waiting = true
         }
         return HelperInstallation(leases, waiting)
+    }
+
+    /** 21.49+ has no such View. Absence is normal and never blocks adaptation. */
+    private fun installPremiumOffer(backend: HookBackend, loaders: List<ClassLoader>): HelperInstallation {
+        if (SocialPresets.YT_PREMIUM !in enabled) return HelperInstallation(emptyList())
+        val leases = mutableListOf<HookLease>()
+        for (candidate in loaders) try {
+            val type = Class.forName(SocialPresets.PREMIUM_OFFER_VIEW, false, candidate)
+            val method = premiumMeasure(type) ?: continue
+            if (method in helperMethods) continue
+            leases += backend.installContext(method) { receiver, _, original ->
+                if (!active.get()) original() else HookRecovery.invoke(original, failed) { proceed ->
+                    collapsePremiumOffer(receiver, proceed)
+                }
+            }
+            helperMethods += method
+        } catch (_: ClassNotFoundException) { }
+        catch (_: NoClassDefFoundError) { }
+        catch (_: Exception) { failed() }
+        catch (_: LinkageError) { failed() }
+        return HelperInstallation(leases)
+    }
+
+    internal fun premiumMeasure(type: Class<*>): Method? {
+        if (type.name != SocialPresets.PREMIUM_OFFER_VIEW || !View::class.java.isAssignableFrom(type)) return null
+        return runCatching { type.getDeclaredMethod("onMeasure", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType) }
+            .getOrNull()?.takeIf { it.returnType == Void.TYPE && !Modifier.isStatic(it.modifiers) &&
+                !Modifier.isAbstract(it.modifiers) && !Modifier.isNative(it.modifiers) }?.apply { isAccessible = true }
+    }
+
+    private fun collapsePremiumOffer(receiver: Any?, original: () -> Any?): Any? {
+        val view = receiver as? View ?: return original()
+        val setMeasured = View::class.java.getDeclaredMethod("setMeasuredDimension", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+        setMeasured.isAccessible = true
+        setMeasured.invoke(view, 0, 0)
+        return null
     }
 
     /** The caller wraps this in HookRecovery, preserving host exceptions and at-most-once calls. */
@@ -94,13 +132,6 @@ internal class SocialPresetHooks(private val config: AppProfile, private val loa
                 if (identifier != null && identifier.length < 1024 &&
                     (identifier.contains("PAproduct") || SocialPresets.YT_PREMIUM in enabled && identifier.contains("jumpahead"))) null else original()
             }
-            SocialPresets.YT_PREMIUM_MEASURE -> {
-                val view = receiver as? View ?: return original()
-                val setMeasured = View::class.java.getDeclaredMethod("setMeasuredDimension", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-                setMeasured.isAccessible = true
-                setMeasured.invoke(view, 0, 0)
-                null
-            }
             in SocialPresets.componentIds -> {
                 // The host builds the ConversionContext path while parsing. Run it once first.
                 val result = original()
@@ -109,8 +140,8 @@ internal class SocialPresetHooks(private val config: AppProfile, private val loa
                 val path = (binding.path.get(context) as? StringBuilder)?.toString() ?: return result
                 val feed = binding.height != null && binding.touch != null &&
                     (binding.height.get(context) == null || binding.touch.get(context) == null)
-                val root = path.substringBefore('|').substringBefore(".eml")
-                val payload = if (root in setOf("horizontal_shelf", "horizontal_shelf_content", "shelf_header", "chips_shelf", "more_drawer")) {
+                val root = path.substringBefore('|').substringBefore(".e")
+                val payload = if (root in setOf("horizontal_shelf", "horizontal_shelf_slots", "horizontal_shelf_content", "shelf_header", "chips_shelf", "more_drawer")) {
                     val element = args.getOrNull(2)
                     val serializer = binding.serializer
                     if (element != null && serializer != null && serializer.declaringClass.isInstance(element)) {

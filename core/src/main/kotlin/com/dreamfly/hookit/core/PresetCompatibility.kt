@@ -56,14 +56,14 @@ object PresetCompatibility {
         "cam-new-card", "cam-no-ad", "cam-remove-ad", "cam-expire")
     // These roles have a semantic, unobfuscated owner and a distinctive typed result/callback.
     // Inspect all matching methods: an old spelling never wins over a second valid candidate.
-    private val classShapes = setOf("wps-cache-merchandises", "wps-cache", "wps-en-list", "music-reward")
+    private val classShapes = setOf("wps-cache-merchandises", "wps-cache", "wps-en-feature", "music-reward")
     private val parameterScopes = mapOf(
         "music-oneshot-focus" to mapOf(3 to "com.tencent.qqmusic.business.ad.recommend."),
         "music-reward" to mapOf(0 to "com.tme.qqmusic.qmkuikly.pages.atoms.next.placeholder."),
     )
     val fragileIds = setOf("music-player-switch",
         "music-download", "music-download-switch", "clipboard-query", "clipboard-sync-query",
-        "clipboard-truncate", "clipboard-editor-counter", "wps-en-feature")
+        "clipboard-truncate", "clipboard-editor-counter")
 
     private val recipes by lazy { PresetCatalog.entries.flatMap { it.rules }.associateBy { it.id } }
     fun owns(rule: AppRule): Boolean {

@@ -80,6 +80,7 @@ internal class HostTaskDialog(host: Activity, private val hide: () -> Unit) {
     private val primary = button(true)
     private val secondary = button(false)
     private val dismiss = button(false)
+    private val suppress = button(false)
     private val actions = LinearLayout(context)
     private var dismissAction: () -> Unit = hide
 
@@ -129,7 +130,8 @@ internal class HostTaskDialog(host: Activity, private val hide: () -> Unit) {
 
     fun update(heading: String, message: String, done: Int, total: Int, files: Int, bytes: Long,
         terminal: Boolean, ready: Boolean, success: Boolean, adaptation: Boolean,
-        primaryLabel: String, onPrimary: (() -> Unit)?, onSecondary: (() -> Unit)?, onCancel: (() -> Unit)?) {
+        primaryLabel: String, onPrimary: (() -> Unit)?, onSecondary: (() -> Unit)?, onCancel: (() -> Unit)?,
+        dismissLabel: String? = null, onSuppress: (() -> Unit)? = null) {
         title.text = heading
         detail.text = message
         detail.visibility = if (message.isBlank()) View.GONE else View.VISIBLE
@@ -160,13 +162,14 @@ internal class HostTaskDialog(host: Activity, private val hide: () -> Unit) {
             if (action == null) return
             view.text = text; view.isEnabled = true; view.alpha = 1f
             view.setOnClickListener {
-                listOf(primary, secondary, dismiss).forEach { it.isEnabled = false; it.alpha = .6f }
+                listOf(primary, secondary, dismiss, suppress).forEach { it.isEnabled = false; it.alpha = .6f }
                 action.invoke()
             }
             bound += view
         }
         // Order follows HyperOS: the safe choice first (start / top), the emphasised action last.
-        bind(dismiss, if (terminal) "完成" else if (ready) "稍后处理" else "取消任务", onCancel ?: hide)
+        bind(dismiss, dismissLabel ?: if (terminal) "完成" else if (ready) "稍后处理" else "取消任务", onCancel ?: hide)
+        bind(suppress, "不再提示", onSuppress)
         bind(secondary, if (onSecondary != null) "运行时 DEX 适配" else "后台继续", onSecondary ?: hide.takeIf { !ready && !terminal })
         bind(primary, primaryLabel, onPrimary)
         layoutActions(bound)

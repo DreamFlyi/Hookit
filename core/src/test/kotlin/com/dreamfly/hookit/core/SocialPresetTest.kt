@@ -38,6 +38,26 @@ class SocialPresetTest {
         assertThrows(IllegalArgumentException::class.java) { SocialPresets.resolvedRule(valid.copy(descriptor = "Ljava/lang/Runtime;->exit(I)V")) }
         assertThrows(IllegalArgumentException::class.java) { SocialPresets.resolvedRule(valid.copy(descriptor = "Lhost/Ads;->activate()V")) }
     }
+
+    @Test fun premiumHomeShelvesRequireAnOwnRootAndPreserveHistoryPlaylistsAndNestedVideos() {
+        val enabled = setOf(SocialPresets.YT_PREMIUM)
+        val shelf = "horizontal_shelf.eml|id|CellType|"
+        val slots = "horizontal_shelf_slots.eml|id|CellType|ContainerType|"
+        for (path in listOf(shelf, slots, "horizontal_shelf.eml-v|id|CellType|")) {
+            assertTrue(path, SocialContentPolicy.hideYoutube(path, enabled, false, "browse:SPunlimited"))
+            assertFalse(path, SocialContentPolicy.hideYoutube(path, emptySet(), true, "SPunlimited"))
+            assertFalse(path, SocialContentPolicy.hideYoutube(path, enabled, true, "FEhistory SPunlimited"))
+            assertFalse(path, SocialContentPolicy.hideYoutube(path, enabled, true, "FEplaylist_aggregation SPunlimited"))
+            assertFalse(path, SocialContentPolicy.hideYoutube(path, enabled, true, "SPunlimited" + "x".repeat(1_048_576)))
+        }
+        for (path in listOf("horizontal_shelf.eml|id|CellType|video_lockup.eml|id|CellType|",
+            "horizontal_shelf_content.eml|id|CellType|", "shelf_header.eml|id|CellType|",
+            "horizontal_shelf.eml|id|", "other_shelf.eml|id|CellType|")) {
+            assertFalse(path, SocialContentPolicy.hideYoutube(path, enabled, true, "SPunlimited"))
+        }
+        assertFalse(SocialContentPolicy.hideYoutube(shelf, enabled, true, null))
+        assertFalse(SocialContentPolicy.hideYoutube(shelf, enabled, true, "unrelated shelf"))
+    }
     @Test fun twitterIsRestoredWithoutRevivingObsoleteRecipesOrDeletingCustomRules() {
         assertNotNull(PresetCatalog.find(SocialPresets.X))
         assertFalse(SocialPresets.X in PresetCatalog.retiredPackages)

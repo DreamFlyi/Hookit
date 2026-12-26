@@ -10,6 +10,15 @@ void expect(bool value, const char* message) {
 }  // namespace
 
 int main() {
+    static_assert(hookit::kMaxHiddenPackages >= 136 + 256,
+        "native transport must hold the built-in catalog and every supported user addition");
+    for (const char* name : {"com.example.app", "Hook.JiuWu.Xp", "com.example.123", "com.example._name"})
+        expect(hookit::valid_package_name(name), "JNI validation accepts core package syntax");
+    for (const char* name : {"", "example", ".com.example", "com..example", "com.example.",
+            "1com.example", "com.example-app", "com/example/app", "com.example app"})
+        expect(!hookit::valid_package_name(name), "JNI validation rejects malformed package components");
+    expect(!hookit::valid_package_name(std::string("com.example\0.app", 16)), "embedded NUL package rejected");
+    expect(!hookit::valid_package_name("com." + std::string(252, 'a')), "package size remains bounded");
     expect(hookit::normalize_buffer(nullptr, 0) == 0 && hookit::normalize_buffer(nullptr, 4096) == 0,
         "null normalization input is rejected without access");
     char empty_guard[1] = {'#'};

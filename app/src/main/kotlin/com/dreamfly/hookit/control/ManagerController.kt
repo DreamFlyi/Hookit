@@ -21,6 +21,7 @@ private const val DUMP_REPUBLISH_MS = 10_000L
 
 class ManagerController(private val context: Context) : AutoCloseable {
     private val store = LocalStore(context)
+    private val hostPromptPreferences by lazy { HostPromptPreferences(store.prefs) }
     private val installedApps = InstalledAppRepository(context)
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
@@ -63,7 +64,8 @@ class ManagerController(private val context: Context) : AutoCloseable {
     var scanErrors by mutableStateOf<Map<String, String>>(emptyMap()); private set
     var stalePackages by mutableStateOf<Set<String>>(emptySet()); private set
     var scanningPackage by mutableStateOf<String?>(null); private set
-    var queuedPackages by mutableStateOf<Set<String>>(emptySet()); private set
+    private var queuedScans by mutableStateOf<Map<String, Boolean>>(emptyMap())
+    val queuedPackages get() = queuedScans.keys
     var adaptation by mutableStateOf<AdaptationState?>(null); private set
     var batchTotal by mutableIntStateOf(0); private set
     var batchCompleted by mutableIntStateOf(0); private set
@@ -71,9 +73,12 @@ class ManagerController(private val context: Context) : AutoCloseable {
     private var batchPending = emptyList<String>()
     private var batchActive = false
     private var batchFailures = 0
-    val canAdaptAllPresets get() = appsLoaded && !busy && savingProfiles.isEmpty() && adaptation == null && AdaptationPolicy.canAdaptAll(
+    val canAdaptAllPresets get() = appsLoaded && !busy && savingProfiles.isEmpty() &&
+        (adaptation == null || adaptation?.let { it.hostWindow && !it.running } == true) && AdaptationPolicy.canAdaptAll(
         PresetCatalog.entries.mapNotNull { profiles[it.packageName]?.takeIf { p -> !p.forcePresets && isInstalled(p.packageName) } })
     private val promptedChanges = HostPromptTracker()
+    var suppressedHostPrompts by mutableStateOf<Set<String>>(emptySet()); private set
+    private var savingHostPrompts by mutableStateOf<Set<String>>(emptySet())
     private var dumpToken: String? = null
     private var expectedScanFingerprint: Fingerprint? = null
     /** Global edits remain available while an unrelated app is being adapted. */
@@ -164,6 +169,7 @@ class ManagerController(private val context: Context) : AutoCloseable {
                 liquidGlass = theme["liquidGlass"] as? Boolean ?: true
                 floatingBar = theme["floatingBar"] as? Boolean ?: true
                 predictiveBack = theme["predictiveBack"] as? Boolean ?: true
+                suppressedHostPrompts = HostPromptPreferences.decode(theme)
             }
             val result = runCatching {
                 val saved = store.profiles(migrateRetired = true).toMutableMap()
@@ -239,6 +245,37 @@ class ManagerController(private val context: Context) : AutoCloseable {
     fun showNotice(text: String) { notice = text }
     fun dismissNotice() { notice = "" }
     fun refreshFrameworkStatus() { FrameworkAccess.refresh() }
+
+    fun hostAdaptationPromptsEnabled(pkg: String) = pkg !in suppressedHostPrompts
+    fun canEditHostAdaptationPrompts(pkg: String) = !closed && !busy && pkg !in savingHostPrompts
+    /** An explicit preference reset; it does not re-enable stale rules or skip verification. */
+    fun setHostAdaptationPrompts(pkg: String, enabled: Boolean, onSaved: ((Boolean) -> Unit)? = null) {
+        if (!canEditHostAdaptationPrompts(pkg)) { onSaved?.invoke(false); return }
+        savingHostPrompts = savingHostPrompts + pkg
+        worker.execute {
+            val result = runCatching { hostPromptPreferences.setSuppressed(pkg, !enabled) }
+            ui {
+                savingHostPrompts = savingHostPrompts - pkg
+                result.onSuccess {
+                    suppressedHostPrompts = if (enabled) suppressedHostPrompts - pkg else suppressedHostPrompts + pkg
+                    if (enabled) promptedChanges.remove(pkg)
+                    else {
+                        if (queuedScans[pkg] == true) queuedScans = queuedScans - pkg
+                        adaptation?.takeIf { it.packageName == pkg && it.hostWindow && !it.running }?.let {
+                            adaptation = null
+                            scanNext()
+                        }
+                    }
+                }.onFailure {
+                    adaptation?.takeIf { it.packageName == pkg && it.hostWindow && !it.running }?.let { state ->
+                        adaptation = state.copy(detail = "提醒设置保存失败，请重试。\n\n${state.detail}")
+                    }
+                    showNotice(it.message ?: "提醒设置保存失败")
+                }
+                onSaved?.invoke(result.isSuccess)
+            }
+        }
+    }
 
     fun globalStealthEnabled(feature: StealthFeature) = globalStealth.features.contains(feature)
     fun globalStealthApplies(pkg: String) = globalStealth.appliesTo(pkg)
@@ -552,7 +589,7 @@ class ManagerController(private val context: Context) : AutoCloseable {
             if (enabled) {
                 stalePackages = stalePackages - p.packageName
                 scanErrors = scanErrors - p.packageName
-                queuedPackages = queuedPackages - p.packageName
+                queuedScans = queuedScans - p.packageName
                 promptedChanges.remove(p.packageName)
                 if (adaptation?.packageName == p.packageName) adaptation = null
                 showNotice("已设置强制启用，部分功能可能无法正常使用")
@@ -570,6 +607,7 @@ class ManagerController(private val context: Context) : AutoCloseable {
     }
     fun adaptAllPresets() {
         if (!canAdaptAllPresets) return
+        adaptation?.takeIf { it.hostWindow && !it.running }?.let { adaptation = null }
         batchPending = PresetCatalog.entries.map { it.packageName }
             .filter { isInstalled(it) && profiles[it]?.forcePresets != true }
         batchTotal = batchPending.size; batchCompleted = 0; batchResults = emptyList(); batchFailures = 0; batchActive = true
@@ -579,7 +617,7 @@ class ManagerController(private val context: Context) : AutoCloseable {
         val pkg = batchPending.firstOrNull() ?: return
         batchPending = batchPending.drop(1)
         adaptation = AdaptationState(pkg, "一键适配 ${batchCompleted + 1} / $batchTotal",
-            mode = if (PresetCatalog.requiresRuntimeDex(pkg)) ScanMode.DUMP else ScanMode.APK)
+            mode = if (PresetCatalog.requiresRuntimeDex(pkg, app(pkg)?.versionCode)) ScanMode.DUMP else ScanMode.APK)
         if (isInstalled(pkg)) beginAdaptation() else finishAdaptation(false, "目标应用已卸载")
     }
     private fun finishAdaptation(success: Boolean, detail: String) {
@@ -629,7 +667,7 @@ class ManagerController(private val context: Context) : AutoCloseable {
     private fun ensureProfileReady(profile: AppProfile) {
         if (!needsAdaptation(profile)) return
         if (isCustomOnlyProfile(profile)) refreshDirectCustomFingerprint(profile.packageName, profile.revision)
-        else scan(profile.packageName)
+        else scan(profile.packageName, hostWindow = true)
     }
 
     private fun refreshDirectCustomFingerprint(pkg: String, expectedRevision: Long) {
@@ -692,11 +730,21 @@ class ManagerController(private val context: Context) : AutoCloseable {
             return Bundle().apply { putBoolean("waiting", true) }
         }
         if (pkg in verifying) return Bundle().apply { putBoolean("waiting", true) }
-        if (adaptation?.let { it.hostWindow && !it.running && it.phase in setOf(ScanPhase.COMPLETE, ScanPhase.FAILED) && it.packageName != pkg } == true) {
+        // Suppression affects presentation only: the fresh fingerprint check above still runs.
+        if (pkg in suppressedHostPrompts) return Bundle().apply { putBoolean("dismissed", true) }
+        if (!promptedChanges.pending(pkg, session)) return Bundle().apply { putBoolean("dismissed", true) }
+        promptedChanges.offered(pkg, session)
+        // A manual manager task keeps its origin, even when the host asks concurrently.
+        if (adaptation?.let { it.packageName == pkg && !it.hostWindow } == true)
+            return Bundle().apply { putBoolean("waiting", true) }
+        if (adaptation?.let { it.hostWindow && it.hostSession != session } == true) {
+            // The previous process no longer owns a window. Keep a queued manager task, never
+            // resurrect its host-origin task in Hookit after this process calls the provider.
             adaptation = null
         }
-        val needsPrompt = (pkg in stalePackages || profile.fingerprint == null) &&
-            app(pkg) != null && promptedChanges.pending(pkg, session)
+        val needsPrompt = (needsAdaptation(profile) || pkg in stalePackages) &&
+            app(pkg) != null && promptedChanges.pending(pkg, session, suppressedHostPrompts)
+        val queued = pkg in queuedPackages
         if (needsPrompt && isCustomOnlyProfile(profile)) {
             // Custom rules and extensions carry full signatures: only the host fingerprint changes
             // on update. Refresh it, then report the durable result on a later poll of this session.
@@ -722,27 +770,56 @@ class ManagerController(private val context: Context) : AutoCloseable {
         if (needsPrompt) {
             // scanNext also uses staleness to route queued work to the host window.
             markStale(pkg)
-            scan(pkg, "宿主已变化，需要重新适配", hostWindow = true)
-            if (adaptation?.let { it.packageName == pkg && it.hostWindow } == true) promptedChanges.acknowledge(pkg, session)
+            if (adaptation?.let { it.packageName == pkg && it.hostWindow } != true)
+                scan(pkg, "宿主已变化，需要重新适配", hostWindow = true)
         }
-        val state = adaptation?.takeIf { it.packageName == pkg && it.hostWindow }
+        var state = adaptation?.takeIf { hostAdaptationVisible(pkg, session, it) }
             ?: return Bundle().apply { putBoolean("waiting", needsPrompt || pkg in queuedPackages) }
-        if (token == state.hostToken) when (action) {
-            "apk", "dump" -> if (!state.running) {
+        if (!state.running && state.hostSession != session) {
+            // Activity recreation keeps the session; a genuinely new process gets a fresh token.
+            state = state.copy(hostSession = session, hostToken = java.util.UUID.randomUUID().toString())
+            adaptation = state
+        }
+        if (token == state.hostToken && state.hostSession == session) when (action) {
+            "apk", "dump" -> if (!state.running && pkg !in savingHostPrompts) {
                 setScanMode(if (action == "apk") ScanMode.APK else ScanMode.DUMP)
                 beginAdaptation()
             }
-            "cancel" -> if (state.running) cancelAdaptation() else dismissAdaptation()
+            "ignore" -> if (!state.running && pkg !in savingHostPrompts) {
+                promptedChanges.ignore(pkg)
+                promptedChanges.acknowledge(pkg, session)
+                queuedScans = queuedScans - pkg
+                dismissAdaptation()
+            }
+            "never" -> if (!state.running && pkg !in savingHostPrompts) {
+                setHostAdaptationPrompts(pkg, false) { saved ->
+                    if (saved) {
+                        promptedChanges.ignore(pkg)
+                        promptedChanges.acknowledge(pkg, session)
+                    }
+                }
+            }
+            "cancel" -> {
+                promptedChanges.acknowledge(pkg, session)
+                if (state.running) cancelAdaptation() else dismissAdaptation()
+            }
         }
-        val current = adaptation?.takeIf { it.hostToken == state.hostToken } ?: return Bundle()
+        val current = adaptation?.takeIf { it.hostToken == state.hostToken }
+            ?: return Bundle().apply { putBoolean("dismissed", true) }
+        if (!hostAdaptationVisible(pkg, session, current))
+            return Bundle().apply { putBoolean("dismissed", true) }
+        val savingReminder = pkg in savingHostPrompts
         return Bundle().apply {
             putString("token", current.hostToken)
-            putString("text", current.detail.ifBlank {
-                "${app(pkg)?.label ?: pkg} 的安装内容或适配配置已变化，原有规则已暂停。\n\n请选择 APK 扫描重新适配；加固或动态加载的应用可使用运行时 DEX。完成后请重启目标应用。"
+            putBoolean("dismissed", false)
+            putString("text", if (savingReminder) "正在保存提醒设置…" else current.detail.ifBlank {
+                "${app(pkg)?.label ?: pkg} 的版本或规则配置需要重新适配。\n\n请选择 APK 扫描；加固或动态加载的应用可使用运行时 DEX。完成后请重启目标应用。"
             })
-            putBoolean("ready", !current.running)
-            putBoolean("terminal", current.phase == ScanPhase.COMPLETE || current.phase == ScanPhase.FAILED)
+            putBoolean("ready", !current.running && !savingReminder)
+            putBoolean("terminal", !savingReminder && (current.phase == ScanPhase.COMPLETE || current.phase == ScanPhase.FAILED))
             putBoolean("success", current.phase == ScanPhase.COMPLETE)
+            putBoolean("allowIgnore", !savingReminder && !current.running && current.phase != ScanPhase.COMPLETE)
+            putBoolean("allowSuppress", !savingReminder && !current.running && current.phase != ScanPhase.COMPLETE)
             putInt("done", current.progress); putInt("total", current.total)
             putInt("files", current.dexFiles); putLong("bytes", current.dexBytes)
         }
@@ -763,9 +840,22 @@ class ManagerController(private val context: Context) : AutoCloseable {
     }
     fun dismissAdaptation() {
         if (adaptation?.running == true) return
-        adaptation = null
-        batchTotal = 0; batchResults = emptyList()
-        scanNext()
+        val current = adaptation ?: return
+        val session = current.hostSession
+        // Host prompts belong to the host, including their terminal result. A task that the user
+        // explicitly opened in Hookit may still be closed here and allow the next manual task.
+        if (adaptation?.hostWindow != true) {
+            adaptation = null
+            batchTotal = 0; batchResults = emptyList()
+            scanNext()
+        }
+        // The host's dismissal has been acknowledged. Clear the window before its asynchronous
+        // preference write finishes, but never replace it with a queued manual task.
+        else if (session != null) {
+            queuedScans = queuedScans - current.packageName
+            adaptation = null
+            batchTotal = 0; batchResults = emptyList()
+        }
     }
     fun cancelAdaptation() {
         batchActive = false; batchPending = emptyList(); batchTotal = 0; batchResults = emptyList()
@@ -777,6 +867,7 @@ class ManagerController(private val context: Context) : AutoCloseable {
     }
     fun scan(pkg: String, reason: String = "重新定位方法", hostWindow: Boolean = false) {
         val current = profiles[pkg] ?: return
+        if (hostWindow && !promptedChanges.mayPrepare(pkg, suppressedHostPrompts)) return
         if (closed || busy || app(pkg) == null || current.rules.isEmpty()) return
         if (current.forcePresets) {
             showNotice("强制启用已开启，直接使用预设方法，无需扫描适配")
@@ -787,9 +878,14 @@ class ManagerController(private val context: Context) : AutoCloseable {
             return
         }
         if (scanningPackage == pkg || adaptation?.let { it.packageName == pkg && it.running } == true) return
-        if (adaptation != null && adaptation?.packageName != pkg) { queuedPackages = queuedPackages + pkg; return }
+        if (hostWindow && adaptation?.let { it.packageName == pkg && !it.hostWindow } == true) return
+        if (!hostWindow && adaptation?.let { it.hostWindow && !it.running } == true) adaptation = null
+        if (adaptation != null && adaptation?.packageName != pkg) {
+            queuedScans = queuedScans + (pkg to (hostWindow && queuedScans[pkg] != false))
+            return
+        }
         adaptation = AdaptationState(pkg, reason,
-            mode = if (PresetCatalog.requiresRuntimeDex(pkg)) ScanMode.DUMP else ScanMode.APK,
+            mode = if (PresetCatalog.requiresRuntimeDex(pkg, app(pkg)?.versionCode)) ScanMode.DUMP else ScanMode.APK,
             invokeDump = current.dump.forceRefill, hostWindow = hostWindow)
     }
     fun extractDex(pkg: String, deepScan: Boolean = false, invoke: Boolean = false): Boolean {
@@ -855,10 +951,10 @@ class ManagerController(private val context: Context) : AutoCloseable {
         }
         if (app(pkg) == null) return
         if (scanningPackage != null) {
-            queuedPackages = queuedPackages + pkg
+            queuedScans = queuedScans + (pkg to (state.hostWindow && queuedScans[pkg] != false))
             return
         }
-        queuedPackages = queuedPackages - pkg
+        queuedScans = queuedScans - pkg
         scanningPackage = pkg
         LogStore.record(context, "Dump", "开始${if (state.dumpOnly) "提取并导出" else "适配"}，模式 ${state.mode}", pkg = pkg)
         scanErrors = scanErrors - pkg
@@ -1099,8 +1195,11 @@ class ManagerController(private val context: Context) : AutoCloseable {
             if (!closed && scanningPackage == null && adaptation == null) {
                 while (queuedPackages.isNotEmpty() && adaptation == null) {
                     val next = queuedPackages.first()
-                    queuedPackages = queuedPackages - next
-                    scan(next, if (next in stalePackages) "宿主已变化，需要重新适配" else "重新定位方法", hostWindow = next in stalePackages)
+                    val hostWindow = queuedScans.getValue(next)
+                    queuedScans = queuedScans - next
+                    // Automatic work is offered by that host's next poll. It must
+                    // not reserve the coordinator while the app stays in background.
+                    if (!hostWindow) scan(next, "重新定位方法")
                 }
             }
         }
@@ -1246,12 +1345,74 @@ class ManagerController(private val context: Context) : AutoCloseable {
         return persist(p.copy(subprocesses = subprocesses, delayMs = delay, retryCount = retries,
             diagnostics = diagnostics, dump = dump), onSaved = onSaved)
     }
+
+    val canBackupConfiguration get() = !closed && !busy && savingProfiles.isEmpty() &&
+        !savingGlobalStealth && scanningPackage == null && adaptation == null && queuedScans.isEmpty() && !batchActive
+    val canRestoreConfiguration get() = canBackupConfiguration
+
+    fun writeConfigurationBackup(output: java.io.OutputStream) {
+        check(canBackupConfiguration) { "当前有配置或适配任务正在进行，请稍后备份" }
+        ConfigBackupCodec.write(output, store.prefs, context.filesDir)
+    }
+
+    /** Validate and commit the complete archive before publishing any imported profile to the UI. */
+    internal fun restoreConfigurationBackup(staged: StagedConfigBackup, onComplete: (Boolean) -> Unit = {}) {
+        if (!canRestoreConfiguration) {
+            showNotice("当前有配置或适配任务正在进行，请稍后还原")
+            onComplete(false)
+            return
+        }
+        worker.execute {
+            val result = runCatching {
+                ConfigBackupCodec.restore(store, staged, context.filesDir)
+            }
+            ui {
+                result.onSuccess { restored ->
+                    val saved = restored.profiles
+                    val global = restored.globalStealth
+                    profiles = saved
+                    profileWrites = ProfileWrites(saved)
+                    generation = maxOf(generation, saved.values.maxOfOrNull { it.revision } ?: 0L)
+                    globalStealth = global
+                    suppressedHostPrompts = HostPromptPreferences.decode(store.prefs.all)
+                    syncedRevisions = emptyMap()
+                    syncStates = emptyMap()
+                    receipts = emptyMap()
+                    runtimeStates = emptyMap()
+                    stalePackages = emptySet()
+                    val prefs = store.prefs.all
+                    val restoredAppearance = runCatching {
+                        Appearance.valueOf(prefs["appearance"] as? String ?: "SYSTEM")
+                    }.getOrDefault(Appearance.SYSTEM)
+                    applyNightMode(restoredAppearance)
+                    appearance = restoredAppearance
+                    exportDump = prefs["exportDump"] as? Boolean ?: true
+                    reduceMotion = prefs["reduceMotion"] as? Boolean ?: false
+                    liquidGlass = prefs["liquidGlass"] as? Boolean ?: true
+                    floatingBar = prefs["floatingBar"] as? Boolean ?: true
+                    predictiveBack = prefs["predictiveBack"] as? Boolean ?: true
+                    verifyInstalledProfiles()
+                    refresh(true)
+                    if (status.canSync) {
+                        worker.execute { runCatching { FrameworkAccess.syncGlobalStealth(global) } }
+                        syncPending()
+                    }
+                    showNotice("配置已还原，共 ${saved.size} 个应用规则；设备专属导出目录和运行记录已保留")
+                    onComplete(true)
+                }.onFailure {
+                    showNotice("配置还原失败：${it.message ?: it.javaClass.simpleName}")
+                    onComplete(false)
+                }
+            }
+        }
+    }
+
     override fun close() {
         if (closed) return
         closed = true; frameworkSubscription?.close(); runCatching { context.unregisterReceiver(packagesChanged) }
         worker.execute { store.prefs.unregisterOnSharedPreferenceChangeListener(preferenceListener) }
         main.removeCallbacksAndMessages(null)
-        queuedPackages = emptySet()
+        queuedScans = emptyMap()
         releaseScan(); worker.shutdown(); appWorker.shutdownNow(); receiptWorker.shutdownNow(); rootWorker.shutdownNow(); exportWorker.shutdownNow()
         exportCanceller.shutdown()
     }

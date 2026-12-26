@@ -13,6 +13,8 @@ constexpr int kMaps = 2;
 constexpr int kLibraries = 4;
 constexpr int kAll = kFiles | kMaps | kLibraries;
 constexpr size_t kMaxPath = 4096;
+// The JNI payload combines the built-in catalog with up to 256 user additions.
+constexpr size_t kMaxHiddenPackages = 512;
 constexpr size_t kMaxMaps = 4 * 1024 * 1024;
 // smaps carries ~30 lines per mapping and routinely exceeds kMaxMaps in large processes.
 constexpr size_t kMaxSmaps = 32 * 1024 * 1024;
@@ -51,6 +53,7 @@ size_t normalize_buffer(char* path, size_t length) noexcept;
 bool hidden_path(std::string_view path, const NativePolicy& policy);
 /** True for a hidden package's own directories (data, user, install, Android/data, obb). */
 bool hidden_package_path(std::string_view path, const std::vector<std::string>& packages);
+bool valid_package_name(std::string_view name);
 /** True for paths that must stay invisible through open/stat/readlink probes. */
 bool hidden_probe(std::string_view path, const NativePolicy& policy);
 bool own_maps(std::string_view path, int pid);

@@ -6,6 +6,12 @@ namespace {
 std::atomic<uint32_t> observed_version{0};
 std::atomic<HookFunType> install_hook{nullptr};
 std::atomic<UnhookFunType> remove_hook{nullptr};
+std::atomic<NativeOnModuleLoaded> module_observer{nullptr};
+
+void module_loaded(const char* name, void* handle) {
+    const auto observer = module_observer.load(std::memory_order_acquire);
+    if (observer) observer(name, handle);
+}
 }
 
 NativeAPIEntries hookit::framework_native_api() {
@@ -15,6 +21,10 @@ NativeAPIEntries hookit::framework_native_api() {
     const auto unhook = remove_hook.load();
     const auto hook = install_hook.load();
     return {hook ? kNativeApiVersion : observed_version.load(), hook, unhook};
+}
+
+void hookit::set_native_module_observer(NativeOnModuleLoaded observer) {
+    module_observer.store(observer, std::memory_order_release);
 }
 
 extern "C" [[gnu::used]] NativeOnModuleLoaded native_init(const NativeAPIEntries* entries) {
@@ -30,6 +40,7 @@ extern "C" [[gnu::used]] NativeOnModuleLoaded native_init(const NativeAPIEntries
         UnhookFunType empty = nullptr;
         remove_hook.compare_exchange_strong(empty, entries->unhook_func);
     }
-    // This module currently has no consumers of per-dlopen notifications.
-    return nullptr;
+    // Return a stable bridge even before hardening is selected. A later policy
+    // can subscribe without another framework handshake or a Java Runtime hook.
+    return module_loaded;
 }

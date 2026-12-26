@@ -244,8 +244,8 @@ object HardeningMarks {
     )
     /**
      * Apps that hooking, root and concealment detectors look for, grouped the way their catalogs
-     * are grouped. HIDE_HOOK_PACKAGES hides them by default; the host's own package is always
-     * removed from the set by the runtime.
+     * are grouped, plus module packages confirmed in device reports. HIDE_HOOK_PACKAGES hides
+     * them by default; the host's own package is always removed from the set by the runtime.
      */
     val riskyPackageGroups: List<Pair<String, List<String>>> = listOf(
         "Hook 框架" to listOf(
@@ -272,7 +272,7 @@ object HardeningMarks {
         "破解与修改" to listOf(
             "com.cshlolss.vipkill", "com.modify.installer", "lucky.patcher",
             "com.chelpus.lackypatch", "com.android.vending.billing.InAppBillingService.LUCK", "ru.maximoff.apktool",
-            "bin.mt.termex",
+            "bin.mt.termex", "bin.mt.plus",
         ),
         "QQ / 微信模块" to listOf(
             "io.github.qauxv", "com.fkzhang.wechatxposed", "me.iacn.biliroaming",
@@ -316,6 +316,8 @@ object HardeningMarks {
             "com.tencent.jingshi", "com.tencent.JYNB", "com.apocalua.run",
             "io.github.Retmon403.oppotheme", "com.fankes.enforcehighrefreshrate", "es.chiteroman.bootloaderspoofer",
             "com.hchai.rescueplan", "com.flass.layoutinspect", "me.yxp.qfun",
+            // Reported as an Xposed module in the 2026-12-25 scan, outside its 124-app catalog.
+            "com.jiguro.bettervia",
         ),
     )
     val riskyPackages: List<String> = riskyPackageGroups.flatMap { it.second }.distinct()

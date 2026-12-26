@@ -9,20 +9,23 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * WPS Office 26.10.0 国际版 Pro+ 本地作答。
+ * WPS Office 26.12.1 本地 Pro+ 与国际版权益作答。
  *
- * 功能门禁需要同时覆盖两条本地数据链：
+ * 一条共享商品表根同时覆盖两条本地数据链：
  *
  *   A. PrivilegeAssembly / KPrivilege —— `vip_pro_plus` 等级体系与特权查询。
- *   B. EnVasPrivilegeUtil           —— `wps_pro_vip` / `wps_premium_vip` 国际版权益，
- *                                      国际版本地功能门禁。
+ *   B. EnVasPrivilegeUtil           —— `d()/f()/g(String)` 从商品表派生
+ *                                      `wps_pro_vip` / `wps_premium_vip` 等国际版权益。
+ *
+ * 国际版权益列表不再单独 Hook：26.12.1 把列表方法从 `b()` 改名为 `d()` 后，列表内容
+ * 由共享商品表根直接派生。逐项门禁随短名迁移到 `g(String)`，并按类形状适配后续改名。
  *
  * 数据与回调需要遵守宿主契约：
  *
  *  - **数据**：A 链的 DTO 被混淆成单字母字段，但保留 Gson 注解，字段靠 `@SerializedName`
  *    绑定（`merchandises` / `server_time` / `sku_key` / `value` / `cache_available`…）。
  *    喂单字母 JSON 只会解出全零对象，所以这里直接按字段写值。
- *    B 链只认自己的命名空间，单独作答 `b()` 的权益列表，不去污染 A 链商品表。
+ *    B 链读取同一份商品表，国际版权益 SKU 与 Pro+ 等级 SKU 一并写入，避免双链口径漂移。
  *  - **回调**：`pb4.h` / `KPrivilege.g` 带 `PrivilegeListener`，`IPrivilege.b` 的结果只从
  *    `b(Map)` 交付。替换方法却不回调，调用方会一直等——所以按接口名精确调用，
  *    绝不靠"只有一个参数"去猜（`IdentityCallback` 同时有 `onSucceed` 与 `onFailed`）。
@@ -62,9 +65,6 @@ internal class WpsUnlock(private val config: AppProfile, private val loader: Cla
                 "wps-member-levels" -> memberLevels()
                 "wps-identity-callback" -> { delivery = identityDelivery(args.getOrNull(0)); null }
 
-                // ---- B 链权益 ----
-                "wps-en-list" -> enRights()
-
                 else -> proceed()
             }
         }
@@ -79,11 +79,14 @@ internal class WpsUnlock(private val config: AppProfile, private val loader: Cla
 
     private fun merchandises(): Any {
         val info = allocator.newInstance(type(MERCHANDISES))
-        val items = ArrayList<Any>(2)
+        val items = ArrayList<Any>(2 + INTERNATIONAL_RIGHTS.size)
         // `type` 必须是 "vip"：`isLoginNotVipMember()` 只认未过期商品的 vip / company_vip，
         // 用 vip_pro_plus 当 type 会被判成"已登录但不是会员"。
         items += merchandise(SENIOR, TYPE_VIP, LABEL)
         items += merchandise(PACKAGE_SKU, PACKAGE_SKU, LABEL)
+        // EnVasPrivilegeUtil.d()/f() 都只消费商品表中的未过期 SKU，因此国际版权益
+        // 直接并入同一个根；未枚举的新 ID 由 EnVasPrivilegeUtil.g(String) 门继续放行。
+        INTERNATIONAL_RIGHTS.forEach { items += merchandise(it, TYPE_VIP, LABEL) }
         write(info, "a", NOW())
         write(info, "b", items)
         return info
@@ -116,16 +119,6 @@ internal class WpsUnlock(private val config: AppProfile, private val loader: Cla
         write(value, "e", false)
         return value
     }
-
-    // ---- B 链权益 ----
-
-    /**
-     * 国际版权益 ID。B 链的每个派生判断（`d()` Premium / `f()` Pro 或 Premium /
-     * `KEnVasAssembly` 全体 / `KJsonDynamicAPI.d()` / `PremiumCenterManager.c()`）都从这份列表推出。
-     *
-     * 同时提供 Pro 与 Premium，覆盖分别读取这两组权益的功能门禁。
-     */
-    private fun enRights(): ArrayList<String> = ArrayList(EN_RIGHTS)
 
     // ---- 宿主接口（按名字精确调用，不猜） ----
 
@@ -206,7 +199,8 @@ internal class WpsUnlock(private val config: AppProfile, private val loader: Cla
 
         fun NOW(): Long = System.currentTimeMillis()
 
-        val EN_RIGHTS = arrayListOf(
+        /** 国际版权益 ID；`d()` Premium / `f()` Pro 或 Premium / `g(String)` 逐项门禁共用。 */
+        val INTERNATIONAL_RIGHTS = arrayListOf(
             "wps_pro_vip", "wps_pro_vip_mobile",
             "wps_premium_vip", "wps_premium_vip_mobile",
             "wps_pro", "wps_premium",

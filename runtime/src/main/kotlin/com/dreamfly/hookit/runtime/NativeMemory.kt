@@ -72,7 +72,8 @@ internal object NativeMemory {
     external fun nativeHookDiagnostics(runProbe: Boolean): String
     external fun configureHardening(mask: Int, paths: Array<String>, moduleApk: String, hiddenPackages: Array<String>): Int
     external fun setHardeningBypass(bypass: Boolean): Boolean
-    /** Re-scans loaded modules so libraries loaded after configuration get redirected imports too. */
-    external fun refreshNativeHooks()
+    external fun nativeModuleNotificationsAvailable(): Boolean
+    /** Without a framework notification, request a fresh scan. Zero: idle/off; negative errno: failed open. */
+    external fun refreshPendingNativeHooks(forceScan: Boolean): Int
     external fun hardeningStats(): String
 }

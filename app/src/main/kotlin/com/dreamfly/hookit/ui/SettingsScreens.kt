@@ -1,6 +1,8 @@
 package com.dreamfly.hookit.ui
 
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -11,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -22,8 +25,16 @@ import androidx.compose.ui.unit.dp
 import com.dreamfly.hookit.BuildConfig
 import com.dreamfly.hookit.R
 import com.dreamfly.hookit.adapter.miuix.*
+import com.dreamfly.hookit.control.ConfigBackupCodec
+import com.dreamfly.hookit.control.StagedConfigBackup
 import com.dreamfly.hookit.control.ManagerController
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /* ------------------------------------------------------------------------------------------
  * 设置 tab
@@ -50,12 +61,117 @@ internal fun SettingsScreen(
                 HArrowItem("运行日志", "查看与导出模块运行信息", HIcons.History, onClick = logs)
             }
         }
+        item(key = "backup:title") { HSectionTitle("数据安全") }
+        item(key = "backup") { ConfigurationBackupCard(c) }
         item(key = "about:title") { HSectionTitle("关于") }
         item(key = "about") {
             HCard {
                 HArrowItem("关于 Hookit", "版本信息、开源组件与许可", HIcons.Info,
                     value = BuildConfig.VERSION_NAME, onClick = about)
             }
+        }
+    }
+}
+
+@Composable
+private fun ConfigurationBackupCard(c: ManagerController) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var operation by remember { mutableStateOf<String?>(null) }
+    var pending by remember { mutableStateOf<StagedConfigBackup?>(null) }
+    val canBackup = c.canBackupConfiguration && !busy
+    val canRestore = c.canRestoreConfiguration && !busy
+
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) scope.launch {
+            busy = true
+            operation = "正在备份"
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    val output = context.contentResolver.openOutputStream(uri, "wt") ?: error("无法写入备份文件")
+                    output.use(c::writeConfigurationBackup)
+                }
+            }
+            busy = false
+            operation = null
+            result.fold({ c.showNotice("配置备份已保存") }, {
+                c.showNotice("备份失败：${it.message ?: it.javaClass.simpleName}")
+            })
+        }
+    }
+    val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            busy = true
+            operation = "正在检查"
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    val input = context.contentResolver.openInputStream(uri) ?: error("无法读取备份文件")
+                    input.use { ConfigBackupCodec.stage(it, context.cacheDir) }
+                }
+            }
+            busy = false
+            operation = null
+            result.onSuccess { staged ->
+                pending?.dispose()
+                pending = staged
+            }.onFailure { c.showNotice("备份无效：${it.message ?: it.javaClass.simpleName}") }
+        }
+    }
+    DisposableEffect(pending) {
+        onDispose { pending?.dispose() }
+    }
+
+    HCard {
+        HArrowItem(
+            "备份配置", "保存应用规则、全局设置和已导入补丁", HIcons.Export,
+            value = operation?.takeIf { it == "正在备份" }, enabled = canBackup,
+            onClick = { export.launch("Hookit-config-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date())}.zip") },
+        )
+        HArrowItem(
+            "还原配置", "校验备份内容后再确认覆盖", HIcons.Import,
+            value = operation?.takeIf { it == "正在检查" || it == "正在还原" },
+            enabled = canRestore, onClick = { restore.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+        )
+        HText(
+            "运行日志、DEX 提取结果和设备专属导出目录不纳入备份。外部路径补丁只保留原路径。",
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+            size = 12, muted = true,
+        )
+    }
+
+    val archive = pending
+    HDialog(
+        show = archive != null,
+        title = "确认还原配置",
+        summary = "将替换当前的应用规则、全局隐蔽性设置和界面偏好。日志与设备专属导出目录会保留。",
+        onDismiss = { if (!busy) pending = null },
+    ) {
+        if (archive != null) {
+            HKeyValue("应用规则", "${archive.document.profileCount} 个应用")
+            HKeyValue("已导入补丁", "${archive.document.patches.size} 个 DEX 文件")
+            if (archive.document.externalPatchCount > 0) {
+                HText(
+                    "备份中有 ${archive.document.externalPatchCount} 条外部路径补丁引用，文件本身未包含。",
+                    size = 13, color = HStyle.colors.warning,
+                )
+            }
+            HButtonRow(
+                secondary = "取消", onSecondary = { if (!busy) pending = null },
+                primary = if (busy) "正在还原…" else "覆盖并还原",
+                primaryEnabled = !busy, secondaryEnabled = !busy, danger = true,
+                onPrimary = {
+                    if (!busy) {
+                        busy = true
+                        operation = "正在还原"
+                        c.restoreConfigurationBackup(archive) { completed ->
+                            busy = false
+                            operation = null
+                            if (completed) pending = null
+                        }
+                    }
+                },
+            )
         }
     }
 }

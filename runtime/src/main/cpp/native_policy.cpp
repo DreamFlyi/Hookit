@@ -187,6 +187,26 @@ bool hidden_package_path(std::string_view path, const std::vector<std::string>& 
     return false;
 }
 
+bool valid_package_name(std::string_view name) {
+    if (name.empty() || name.size() > 255 ||
+        !((name.front() >= 'a' && name.front() <= 'z') || (name.front() >= 'A' && name.front() <= 'Z')))
+        return false;
+    bool dot = false;
+    bool component = false;
+    for (char c : name) {
+        if (c == '.') {
+            if (!component) return false;
+            dot = true;
+            component = false;
+        } else {
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                (c >= '0' && c <= '9') || c == '_')) return false;
+            component = true;
+        }
+    }
+    return dot && component;
+}
+
 bool hidden_probe(std::string_view path, const NativePolicy& policy) {
     return hidden_path(path, policy) || hidden_library(path, policy);
 }

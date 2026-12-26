@@ -99,7 +99,7 @@ internal class PresetHooks(private val config: AppProfile, private val loader: C
     }
 
     internal fun installSocialHelpers(backend: HookBackend, loaders: List<ClassLoader>): SocialPresetHooks.HelperInstallation =
-        if (config.packageName == SocialPresets.X) social.installHelpers(backend, loaders)
+        if (config.packageName in setOf(SocialPresets.X, SocialPresets.YOUTUBE)) social.installHelpers(backend, loaders)
         else SocialPresetHooks.HelperInstallation(emptyList())
 
     /**

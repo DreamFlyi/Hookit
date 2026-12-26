@@ -17,6 +17,14 @@ Fault fault = Fault::none;
 int installs = 0;
 int removals = 0;
 std::function<void()> on_install;
+int load_notifications = 0;
+void* loaded_handle = nullptr;
+const char* loaded_name = nullptr;
+void observe_load(const char* name, void* handle) {
+    ++load_notifications;
+    loaded_name = name;
+    loaded_handle = handle;
+}
 
 void expect(bool value, const char* message) {
     if (!value) { std::cerr << message << '\n'; std::exit(1); }
@@ -46,23 +54,33 @@ int remove_hook(void* target) {
 
 int main() {
     const NativeAPIEntries api{2, install, remove_hook};
-    native_init(nullptr);
+    expect(native_init(nullptr) == nullptr, "a missing handshake cannot register a callback");
     expect(!hookit::framework_native_api().hook_func, "no framework initially");
     const NativeAPIEntries unknown{3, install, remove_hook};
-    native_init(&unknown);
+    expect(native_init(&unknown) == nullptr, "an unknown ABI cannot register a callback");
     expect(hookit::framework_native_api().version == 3 && !hookit::framework_native_api().hook_func,
         "reject unknown table");
     NativeAPIEntries partial{2, install, nullptr};
-    native_init(&partial);
+    const auto notify = native_init(&partial);
+    expect(notify != nullptr, "accepted handshake supplies native load notifications");
+    hookit::set_native_module_observer(observe_load);
+    const char name[] = "libfixture.so";
+    int token = 0;
+    notify(name, &token);
+    expect(load_notifications == 1 && loaded_name == name && loaded_handle == &token,
+        "native notification preserves the framework name and handle");
+    hookit::set_native_module_observer(nullptr);
+    notify(name, &token);
+    expect(load_notifications == 1, "disabled hardening no longer observes loads");
     hookit::NativeHookProbe probe(entry);
     probe.run(hookit::framework_native_api());
     expect(installs == 0, "do not install a reversible hook without unhook");
     partial.hook_func = nullptr;
     expect(hookit::framework_native_api().hook_func == install, "copy the framework entries");
     const NativeAPIEntries other{2, +[](void*, void*, void**) { return -1; }, remove_hook};
-    native_init(&other);
+    expect(native_init(&other) == nullptr, "a different provider cannot replace the notification bridge");
     expect(!hookit::framework_native_api().unhook_func, "do not mix hook providers");
-    native_init(&api);
+    expect(native_init(&api) == notify, "the same provider retains the stable notification bridge");
     native_init(&partial);
     native_init(&unknown);
     expect(hookit::framework_native_api().unhook_func == remove_hook, "retain complete handshake");

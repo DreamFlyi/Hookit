@@ -62,8 +62,8 @@ object PresetOptions {
             SocialPresets.YOUTUBE -> {
                 ids(SocialPresets.YT_VIDEO, "视频广告", "阻止播放前和播放中的广告，并隐藏播放器广告画面",
                     SocialPresets.YT_VIDEO, SocialPresets.YT_LAYOUT)
-                ids(SocialPresets.YT_PREMIUM, "Premium 推广", "隐藏付费订阅推广卡片和横幅，保留订阅管理页面",
-                    SocialPresets.YT_PREMIUM, SocialPresets.YT_PREMIUM_MEASURE)
+                ids(SocialPresets.YT_PREMIUM, "Premium 推广", "隐藏订阅推广卡片与首页推广栏目，旧版横幅存在时一并收起",
+                    SocialPresets.YT_PREMIUM)
             }
         }
         val grouped = result.flatMap { it.rules }.map { it.id }.toSet()
