@@ -75,7 +75,8 @@ internal fun AppListScreen(c: ManagerController, open: (String) -> Unit) {
         val failed = c.appsError != null
         if (failed) item(key = "error") {
             Box(Modifier.padding(vertical = 4.dp)) { HBanner(if (c.apps.isEmpty()) c.appsError.orEmpty() else stringResource(R.string.dir_cached), Tone.WARNING,
-                action = stringResource(R.string.dir_retry), onAction = { if (!c.loadingApps) c.refresh(true) }) }
+                action = if (c.loadingApps) "正在读取…" else stringResource(R.string.dir_retry),
+                actionEnabled = !c.loadingApps, onAction = { if (!c.loadingApps) c.refresh(true) }) }
         }
         if (c.loadingApps && !directory.isEmpty) item(key = "refresh") {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -89,7 +90,7 @@ internal fun AppListScreen(c: ManagerController, open: (String) -> Unit) {
         if (directory.isEmpty && (!failed || c.apps.isNotEmpty())) item(key = "empty") {
             Column {
                 when {
-                    c.loadingApps && c.apps.isEmpty() -> HEmptyState(stringResource(R.string.dir_loading), HIcons.Apps)
+                    !c.appsLoaded && c.loadingApps -> HLoadingState(stringResource(R.string.dir_loading))
                     search.isNotBlank() -> {
                         HEmptyState(stringResource(R.string.dir_empty_search))
                         HButton(stringResource(R.string.dir_clear_search), style = HButtonStyle.SECONDARY) { search = "" }

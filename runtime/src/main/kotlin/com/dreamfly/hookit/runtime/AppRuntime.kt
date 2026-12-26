@@ -22,6 +22,9 @@ object AppRuntime {
     private var monitorFuture: ScheduledFuture<*>? = null
     private var installFuture: ScheduledFuture<*>? = null
     private var nativeRefreshFuture: ScheduledFuture<*>? = null
+    private var nativeFallbackScanCount = 0
+    private var nativeNextFallbackScanAt = 0L
+    private val nativeFallbackDelaysMs = longArrayOf(5_000L, 10_000L, 15_000L, 30_000L)
     private val monitorCadence = RuleMonitorCadence()
     private var nextReceiptAt = 0L
     private var receiptRevision = -1L
@@ -51,6 +54,7 @@ object AppRuntime {
     @Volatile private var globalHiddenPackages: Set<String> = emptySet()
     @Volatile private var hardening: List<HookLease> = emptyList()
     private var hardeningFeatures: Set<StealthFeature>? = null
+    @Volatile private var hardeningRemovalFailed = false
     private var nativeModuleApk: String? = null
 
     fun start(app: Context, loader: ClassLoader, backend: HookBackend, source: SnapshotSource,
@@ -131,9 +135,9 @@ object AppRuntime {
         profile = resolved
         applyStealthPolicy(app, backend,
             processStealthPolicy(app.packageName, processName, resolved, globalStealthOverride, globalHiddenPackages))
-        // invalidate() keeps only handles whose backend removal failed. Do not layer a new
-        // registration over them. The next configuration notification retries their removal.
-        if (leases.isNotEmpty()) {
+        // Failed removals stay reachable. Do not layer new app rules over stale extension or
+        // hardening hooks. Successfully installed hardening hooks are expected to remain active.
+        if (leases.isNotEmpty() || hardeningRemovalFailed) {
             state = "RESTART_REQUIRED"
             if (resolved?.diagnostics == true && !stealth.quiet) {
                 ReceiptProtocol.send(app, resolved.revision, session, state, hits.get())
@@ -208,26 +212,64 @@ object AppRuntime {
         NativeHardening.reconcile(app, nativeModuleApk, stealth, ::hardeningFailed)
         // Independent of rule/fingerprint readiness: global-only or stealth-only
         // processes still need to consume deferred native load notifications.
-        if (stealth.nativeMask != 0 && nativeRefreshFuture == null) {
-            nativeRefreshFuture = worker.scheduleWithFixedDelay({ NativeHardening.refreshPending() },
-                1, 1, TimeUnit.SECONDS)
-        } else if (stealth.nativeMask == 0) {
+        if (stealth.nativeMask != 0 && NativeMemory.available && nativeRefreshFuture == null) {
+            nativeFallbackScanCount = 0
+            nativeNextFallbackScanAt = 0L
+            scheduleNativeRefresh()
+        } else if (stealth.nativeMask == 0 || !NativeMemory.available) {
             nativeRefreshFuture?.cancel(false)
             nativeRefreshFuture = null
+            nativeFallbackScanCount = 0
+            nativeNextFallbackScanAt = 0L
         }
         Hardening.updatePolicy(stealth, app.packageName)
         if (hardeningFeatures == selected) return
-        hardening.forEach { runCatching { it.remove() } }
-        hardening = emptyList()
+        hardening = hardening.filter { lease ->
+            runCatching { lease.remove() }.onFailure(::hardeningFailed).isFailure
+        }
+        if (hardening.isNotEmpty()) {
+            // Keep failed registrations reachable for a later retry. Registering replacements
+            // now would stack a second set over hooks that are still active.
+            hardeningFailure.set(true)
+            hardeningRemovalFailed = true
+            hardeningFeatures = null
+            return
+        }
+        hardeningRemovalFailed = false
         hardeningFeatures = null
+        var installationFailed = false
         try {
             hardening = Hardening.install(backend, stealth, app.classLoader, hostPackage = app.packageName) { target, error ->
                 hardeningFailure.set(true)
+                installationFailed = true
                 if (!stealth.quiet) RuntimeLog.write("隐蔽性 Hook 安装失败：$target (${error.javaClass.simpleName}: ${error.message})")
             }
-            hardeningFeatures = selected
+            if (!installationFailed) hardeningFeatures = selected
         } catch (error: Exception) { hardeningFailure.set(true); hardeningFailed(error) }
         catch (error: LinkageError) { hardeningFailure.set(true); hardeningFailed(error) }
+    }
+
+    private fun scheduleNativeRefresh() {
+        nativeRefreshFuture = worker.schedule({
+            nativeRefreshFuture = null
+            if (stealth.nativeMask == 0 || !NativeMemory.available) return@schedule
+            val notificationsAvailable = runCatching { NativeMemory.nativeModuleNotificationsAvailable() }
+                .getOrDefault(false)
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (notificationsAvailable || now >= nativeNextFallbackScanAt) {
+                NativeHardening.refreshPending()
+                if (notificationsAvailable) {
+                    nativeFallbackScanCount = 0
+                    nativeNextFallbackScanAt = now
+                } else {
+                    val delay = nativeFallbackDelaysMs[nativeFallbackScanCount]
+                    nativeFallbackScanCount = (nativeFallbackScanCount + 1)
+                        .coerceAtMost(nativeFallbackDelaysMs.lastIndex)
+                    nativeNextFallbackScanAt = now + delay
+                }
+            }
+            if (stealth.nativeMask != 0 && NativeMemory.available) scheduleNativeRefresh()
+        }, 1_000L, TimeUnit.MILLISECONDS)
     }
 
     private fun logInitializationFailure(label: String, error: Throwable) {
@@ -307,7 +349,17 @@ object AppRuntime {
                 if (!stealth.quiet) DiagnosticLog.write(feature.logCategory, "扩展注册/执行失败：$label", "WARN", extension = feature)
             }
             advancedExtensions = advanced
-            val behaviorHandles = advanced.install(backend, loader)
+            val behaviorHandles = try {
+                advanced.install(backend, loader)
+            } catch (error: RetainedHookInstallFailure) {
+                leases += error.retained
+                readyToInstall = false
+                failure.set(true)
+                state = "RESTART_REQUIRED"
+                if (!stealth.quiet) DiagnosticLog.write("Runtime",
+                    "高级扩展 Hook 无法卸载，规则已暂停，请重启宿主。", "ERROR")
+                return
+            }
             leases += behaviorHandles
             helpersInstalled = behaviorHandles.isNotEmpty()
             val monitor = ExtensionMonitor(config.activeExtensions, config.extensionAlgorithms, advanced.recorder, config.extensionSettings.content) {

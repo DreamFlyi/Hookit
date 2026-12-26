@@ -25,6 +25,9 @@ class ManagerController(private val context: Context) : AutoCloseable {
     private val installedApps = InstalledAppRepository(context)
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
+    // APK fingerprint collection can read gigabytes. Keep it off the serialized config and
+    // framework-sync queue so a cold verification cannot delay saves or remote updates.
+    private val fingerprintWorker = Executors.newSingleThreadExecutor()
     private val appWorker = Executors.newSingleThreadExecutor()
     private val receiptWorker = Executors.newSingleThreadExecutor()
     private val rootWorker = Executors.newSingleThreadExecutor()
@@ -322,12 +325,33 @@ class ManagerController(private val context: Context) : AutoCloseable {
                         val sync = runCatching {
                             check(framework.canSync) { "框架未连接，配置已保存在本机" }
                             FrameworkAccess.syncGlobalStealth(next)
+                        }
+                        if (sync.isFailure) {
+                            val error = sync.exceptionOrNull()
+                            ui { showNotice("隐蔽性设置已保存在本机，但框架同步失败：${error?.message ?: "请检查框架连接"}") }
+                        } else {
                             // In all-app mode the list contains exclusions, not scope requests.
                             val wanted = if (next.allApps) PresetCatalog.entries.map { it.packageName } else next.blacklist
                             val missing = wanted.filterNot { it in framework.scope }
-                            if (missing.isNotEmpty()) FrameworkAccess.requestScope(missing) { _, _ -> }
+                            if (missing.isEmpty()) {
+                                ui { showNotice("隐蔽性设置已保存，重启目标应用后生效") }
+                            } else {
+                                FrameworkAccess.requestScope(missing) { approved, error ->
+                                    FrameworkAccess.refresh()
+                                    ui {
+                                        when {
+                                            error != null -> showNotice("设置已保存并同步，但作用域申请失败：$error")
+                                            approved == null -> showNotice("设置已保存并同步，但没有获得目标应用作用域")
+                                            approved.size < missing.size -> {
+                                                val denied = missing.size - approved.size
+                                                showNotice("设置已保存，但 $denied 个应用未获作用域授权，隐蔽性不会在这些应用生效")
+                                            }
+                                            else -> showNotice("隐蔽性设置已保存，重启目标应用后生效")
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        ui { showNotice(sync.fold({ "隐蔽性设置已保存，重启目标应用后生效" }, { "隐蔽性设置已保存：${it.message}" })) }
                     }
                 }.onFailure { showNotice(it.message ?: "隐蔽性设置保存失败") }
             }
@@ -550,12 +574,28 @@ class ManagerController(private val context: Context) : AutoCloseable {
             return
         }
         syncStates = syncStates + (p.packageName to "正在同步")
+        val fingerprint = p.fingerprint.takeUnless { p.forcePresets }
+        if (fingerprint == null) {
+            publishProfile(p, null, onFinished)
+        } else {
+            fingerprintWorker.execute {
+                val verified = runCatching { HostFingerprint.matchesForRuntime(context, fingerprint) }
+                if (!closed) publishProfile(p, verified, onFinished)
+            }
+        }
+    }
+
+    /** Hashing APK sources must not occupy the serialized profile-write and framework queue. */
+    private fun publishProfile(p: AppProfile, verifiedFingerprint: Result<Boolean>?,
+        onFinished: ((Boolean) -> Unit)?) {
         worker.execute {
             var changed = false
             val result = runCatching {
                 check(store.profile(p.packageName)?.revision == p.revision) { "已有更新的设置" }
-                changed = !ProfilePublicationPolicy.fingerprintMatches(p) { HostFingerprint.matchesForRuntime(context, it) }
-                check(!changed) { "应用发生变化，正在等待适配" }
+                if (verifiedFingerprint != null) {
+                    changed = !ProfilePublicationPolicy.fingerprintMatches(p) { verifiedFingerprint.getOrThrow() }
+                    check(!changed) { "应用发生变化，正在等待适配" }
+                }
                 check(store.profile(p.packageName)?.revision == p.revision) { "已有更新的设置" }
                 FrameworkAccess.sync(p)
                 store.prefs.edit().putLong("synced:${p.packageName}", p.revision).apply()
@@ -639,7 +679,7 @@ class ManagerController(private val context: Context) : AutoCloseable {
     fun verify(pkg: String) {
         val p = profiles[pkg] ?: return
         if (p.forcePresets || p.fingerprint == null || busy || !verifying.add(pkg)) return
-        worker.execute {
+        fingerprintWorker.execute {
             val valid = runCatching { HostFingerprint.matchesForRuntime(context, requireNotNull(p.fingerprint)) }.getOrDefault(false)
             ui {
                 verifying.remove(pkg)
@@ -671,7 +711,7 @@ class ManagerController(private val context: Context) : AutoCloseable {
     }
 
     private fun refreshDirectCustomFingerprint(pkg: String, expectedRevision: Long) {
-        worker.execute {
+        fingerprintWorker.execute {
             val result = runCatching { HostFingerprint.collect(context, pkg) }
             ui {
                 val current = profiles[pkg] ?: return@ui
@@ -965,9 +1005,10 @@ class ManagerController(private val context: Context) : AutoCloseable {
         val rootGranted = rootStatus.granted
         timeout = Runnable { failScan(pkg, "验证应用来源超时", currentEpoch) }
             .also { main.postDelayed(it, DumpProtocol.TIMEOUT_MS) }
-        worker.execute {
+        fingerprintWorker.execute {
             val result = runCatching {
                 val fingerprint = HostFingerprint.collect(context, pkg)
+                check(!closed && currentEpoch == epoch && scanningPackage == pkg) { "适配任务已取消" }
                 // Keep the wire protocol values stable: 1 is the passive
                 // runtime dump and 2 enables the optional active class pass.
                 val dumpMode = if (state.invokeDump || state.mode == ScanMode.INVOKE_DUMP) 2 else 1
@@ -1414,6 +1455,6 @@ class ManagerController(private val context: Context) : AutoCloseable {
         main.removeCallbacksAndMessages(null)
         queuedScans = emptyMap()
         releaseScan(); worker.shutdown(); appWorker.shutdownNow(); receiptWorker.shutdownNow(); rootWorker.shutdownNow(); exportWorker.shutdownNow()
-        exportCanceller.shutdown()
+        fingerprintWorker.shutdownNow(); exportCanceller.shutdown()
     }
 }

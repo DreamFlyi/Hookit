@@ -102,15 +102,21 @@ internal class ClassLoaderStatistics(loaders: List<ClassLoader>) {
                 var output: Array<Any?>? = null
                 rows.forEachIndexed { index, entry ->
                     val row = entry as Array<*>
-                    val visible = row.filterNot { candidate -> hidden.any { it === candidate } }
-                    if (visible.size != row.size) {
+                    val hiddenCount = row.count { candidate -> hidden.any { it === candidate } }
+                    if (hiddenCount != 0) {
                         if (output == null) {
                             @Suppress("UNCHECKED_CAST")
                             val copy = rows.clone() as Array<Any?>
                             output = copy
                         }
-                        val filtered = java.lang.reflect.Array.newInstance(requireNotNull(row.javaClass.componentType), visible.size)
-                        visible.forEachIndexed { i, value -> java.lang.reflect.Array.set(filtered, i, value) }
+                        val filtered = java.lang.reflect.Array.newInstance(
+                            requireNotNull(row.javaClass.componentType), row.size - hiddenCount)
+                        var visibleIndex = 0
+                        row.forEach { candidate ->
+                            if (hidden.none { it === candidate }) {
+                                java.lang.reflect.Array.set(filtered, visibleIndex++, candidate)
+                            }
+                        }
                         output[index] = filtered
                     }
                 }

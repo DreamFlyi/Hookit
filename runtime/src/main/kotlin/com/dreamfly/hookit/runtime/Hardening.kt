@@ -18,6 +18,8 @@ import java.util.concurrent.ConcurrentHashMap
  * these hooks; no Java-only filter can promise undetectability. Filters stay limited to confirmed sources and exact artefacts.
  */
 internal object Hardening {
+    private const val PATH_CACHE_LIMIT = 512
+    private const val PATH_CACHE_EVICTION_BATCH = 128
     private val exactPaths: Set<String> = HardeningMarks.paths.map(::normalize).toSet()
     private class PackagePaths(val packages: Set<String>) {
         val cache = ConcurrentHashMap<String, Boolean>(64)
@@ -95,8 +97,16 @@ internal object Hardening {
         val snapshot = packagePaths
         snapshot.cache[path]?.let { return it }
         val answer = computeHiddenPath(path, snapshot.packages)
-        if (snapshot.cache.size > 512) snapshot.cache.clear()
-        snapshot.cache[path] = answer
+        // Evict a small batch instead of clearing the entire working set. A host that probes
+        // many distinct paths would otherwise trigger repeated full-cache misses at the limit.
+        if (snapshot.cache.size >= PATH_CACHE_LIMIT) {
+            val keys = snapshot.cache.keys.iterator()
+            var removed = 0
+            while (keys.hasNext() && removed < PATH_CACHE_EVICTION_BATCH) {
+                if (snapshot.cache.remove(keys.next()) != null) removed++
+            }
+        }
+        snapshot.cache.putIfAbsent(path, answer)
         return answer
     }
 

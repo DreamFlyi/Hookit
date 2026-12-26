@@ -360,6 +360,19 @@ fun HEmptyState(text: String, icon: ImageVector = HIcons.Search, modifier: Modif
     }
 }
 
+/** Initial-load state shared by app directories so an empty first frame reads as progress. */
+@Composable
+fun HLoadingState(text: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        HSpinner(size = 28.dp)
+        HText(text, muted = true, align = TextAlign.Center, size = 14)
+    }
+}
+
 @Composable
 fun HProgressBar(fraction: Float?, modifier: Modifier = Modifier) {
     LinearProgressIndicator(modifier = modifier.fillMaxWidth(), progress = fraction?.coerceIn(0f, 1f))
@@ -374,7 +387,7 @@ fun HSpinner(modifier: Modifier = Modifier, size: Dp = 20.dp) {
 @Composable
 fun HBanner(
     text: String, tone: Tone = Tone.WARNING, icon: ImageVector = HIcons.Info, title: String? = null,
-    action: String? = null, onAction: (() -> Unit)? = null,
+    action: String? = null, onAction: (() -> Unit)? = null, actionEnabled: Boolean = true,
 ) {
     val color = toneColor(tone)
     HCard(color = toneContainer(tone)) {
@@ -386,7 +399,7 @@ fun HBanner(
                 HText(text, size = 13, color = if (title != null) HStyle.colors.secondary else HStyle.colors.ink)
                 if (action != null && onAction != null) {
                     Spacer(Modifier.height(4.dp))
-                    TextButton(text = action, onClick = onAction, minHeight = 36.dp,
+                    TextButton(text = action, onClick = onAction, enabled = actionEnabled, minHeight = 36.dp,
                         insideMargin = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                         colors = ButtonDefaults.textButtonColors(color = color.copy(alpha = .16f), textColor = color))
                 }

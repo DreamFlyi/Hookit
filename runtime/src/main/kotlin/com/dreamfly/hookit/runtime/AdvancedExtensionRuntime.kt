@@ -23,6 +23,9 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.net.NetworkInterface
 
+internal class RetainedHookInstallFailure(cause: Throwable, val retained: List<HookLease>) :
+    RuntimeException("扩展 Hook 安装失败，部分旧 Hook 未能卸载", cause)
+
 /** Behavior hooks are independent of recording: turning logs off must not turn controls off. */
 internal class AdvancedExtensionRuntime(private val app: Context, private val config: AppProfile,
     private val enabled: () -> Boolean, private val logEnabled: () -> Boolean,
@@ -41,8 +44,8 @@ internal class AdvancedExtensionRuntime(private val app: Context, private val co
         installInternal(backend, loader)
     } catch (error: Throwable) {
         close()
-        handles.asReversed().forEach { runCatching { it.remove() } }
-        handles.clear()
+        removeDisabledHooks(handles)
+        if (handles.isNotEmpty()) throw RetainedHookInstallFailure(error, handles.toList())
         throw error
     }
 

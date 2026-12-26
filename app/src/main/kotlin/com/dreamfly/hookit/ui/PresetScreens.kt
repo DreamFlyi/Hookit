@@ -48,14 +48,15 @@ internal fun PresetListScreen(c: ManagerController, open: (String) -> Unit) {
         }
         if (c.appsError != null) item(key = "error") {
             HBanner("暂时无法更新安装状态，你仍然可以浏览全部预设。", Tone.WARNING,
-                action = "重新读取", onAction = { c.refresh(true) })
+                action = if (c.loadingApps) "正在读取…" else "重新读取",
+                actionEnabled = !c.loadingApps, onAction = { if (!c.loadingApps) c.refresh(true) })
         }
         items(entries, key = { it.packageName }) { preset -> PresetRow(c, preset) { open(preset.packageName) } }
         if (entries.isEmpty()) item(key = "empty") {
             Column {
-                HEmptyState(when {
+                if (!c.appsLoaded && c.appsError == null) HLoadingState("正在读取已安装的应用…")
+                else HEmptyState(when {
                     search.isNotBlank() -> "没有找到这个预设，试试应用名称或包名。"
-                    !c.appsLoaded && c.appsError == null -> "正在读取已安装的应用…"
                     c.appsError != null -> "暂时无法确认哪些应用已安装"
                     else -> "这台设备上暂无安装带预设的应用"
                 }, HIcons.Presets)
@@ -160,7 +161,7 @@ private fun PresetDetail(
                 HInfoItem(
                     when { adapting -> "正在适配…"; error != null -> "部分功能尚未适配"
                         p.packageName in c.stalePackages -> "应用更新后需要重新适配"; else -> "首次使用需要适配" },
-                    if (mismatch) "当前 ${app?.versionName} · 参考 ${preset.version}" else "定位当前版本中的目标方法",
+                    if (mismatch) "当前 ${app.versionName} · 参考 ${preset.version}" else "定位当前版本中的目标方法",
                     HIcons.Scan, iconTint = toneColor(if (adapting) Tone.ACCENT else Tone.WARNING),
                 ) { if (adapting) HSpinner() }
                 if (!adapting || error != null) HCardBody(Modifier.padding(top = 0.dp)) {

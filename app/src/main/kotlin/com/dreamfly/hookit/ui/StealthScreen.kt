@@ -91,7 +91,9 @@ internal fun StealthScreen(c: ManagerController, onBack: () -> Unit) {
         c.appsError?.let { error ->
             item(key = "apps:error") {
                 Box(Modifier.padding(bottom = 12.dp)) {
-                    HBanner(error, Tone.WARNING, action = "重新读取", onAction = { c.refresh(true) })
+                    HBanner(error, Tone.WARNING,
+                        action = if (c.loadingApps) "正在读取…" else "重新读取",
+                        actionEnabled = !c.loadingApps, onAction = { if (!c.loadingApps) c.refresh(true) })
                 }
             }
         }
@@ -120,7 +122,11 @@ internal fun StealthScreen(c: ManagerController, onBack: () -> Unit) {
             }
         }
         if (entries.isEmpty()) item(key = "apps:empty") {
-            HEmptyState(if (c.loadingApps) "正在读取应用…" else "没有匹配的应用", HIcons.Apps)
+            when {
+                !c.appsLoaded && c.loadingApps -> HLoadingState("正在读取应用…")
+                !c.appsLoaded && c.appsError != null -> HEmptyState("暂时无法读取应用列表", HIcons.AlertRing)
+                else -> HEmptyState("没有匹配的应用", HIcons.Apps)
+            }
         }
     }
     key(hiddenSession) { HiddenPackagesSheet(c, editingHidden) { editingHidden = false } }

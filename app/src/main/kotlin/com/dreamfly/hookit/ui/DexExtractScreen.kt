@@ -120,7 +120,11 @@ internal fun DexExtractScreen(c: ManagerController, onBack: () -> Unit, launch: 
         item(key = "apps:filter") { HFilterTabs(listOf("用户应用", "全部应用"), filter, Modifier.padding(bottom = 12.dp)) { filter = it } }
         c.appsError?.let { error ->
             item(key = "apps:error") {
-                Box(Modifier.padding(bottom = 12.dp)) { HBanner(error, Tone.WARNING, action = "重新读取", onAction = { c.refresh(true) }) }
+                Box(Modifier.padding(bottom = 12.dp)) {
+                    HBanner(error, Tone.WARNING,
+                        action = if (c.loadingApps) "正在读取…" else "重新读取",
+                        actionEnabled = !c.loadingApps, onAction = { if (!c.loadingApps) c.refresh(true) })
+                }
             }
         }
         itemsIndexed(entries, key = { _, app -> app.packageName }, contentType = { _, _ -> "app" }) { index, app ->
@@ -152,7 +156,11 @@ internal fun DexExtractScreen(c: ManagerController, onBack: () -> Unit, launch: 
             }
         }
         if (entries.isEmpty()) item(key = "apps:empty") {
-            HEmptyState(if (c.loadingApps) "正在读取应用…" else "没有匹配的应用", HIcons.Apps)
+            when {
+                !c.appsLoaded && c.loadingApps -> HLoadingState("正在读取应用…")
+                !c.appsLoaded && c.appsError != null -> HEmptyState("暂时无法读取应用列表", HIcons.AlertRing)
+                else -> HEmptyState("没有匹配的应用", HIcons.Apps)
+            }
         }
     }
 }

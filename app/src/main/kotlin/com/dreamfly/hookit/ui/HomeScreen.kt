@@ -32,7 +32,9 @@ internal fun HomeScreen(
     dex: () -> Unit, stealth: () -> Unit,
 ) {
     val metrics = remember(c.apps, c.profiles, c.stalePackages) { overviewMetrics(c.apps, c.profiles, c.stalePackages) }
-    val ready = c.appsLoaded && !c.initializing && c.appsError == null
+    // A failed refresh leaves the last complete snapshot available. Keep its counts visible and
+    // explain that they may be cached instead of replacing useful numbers with placeholders.
+    val ready = c.appsLoaded && !c.initializing
     HPage("Hookit", actions = {
         HIconAction(HIcons.Refresh, "刷新状态", enabled = !c.loadingApps) {
             c.refreshFrameworkStatus(); c.refresh(true)
@@ -40,6 +42,16 @@ internal fun HomeScreen(
     }) {
         item(key = "status") { FrameworkStatusCard(c) }
         item(key = "metrics") { OverviewCards(c, metrics, ready, apps) }
+        c.appsError?.let { error ->
+            item(key = "apps-error") {
+                HBanner(
+                    if (c.appsLoaded) "未能更新应用列表，当前显示的可能是缓存结果。" else error,
+                    Tone.WARNING, HIcons.AlertRing, title = "应用列表读取失败",
+                    action = if (c.loadingApps) "正在读取…" else "重试",
+                    actionEnabled = !c.loadingApps, onAction = { if (!c.loadingApps) c.refresh(true) },
+                )
+            }
+        }
         if (ready && metrics.needsAttention > 0 && c.canAdaptAllPresets) item(key = "attention") {
             HBanner(stringResource(R.string.home_check_updates_detail), Tone.WARNING, HIcons.Update,
                 title = stringResource(R.string.home_check_updates),
