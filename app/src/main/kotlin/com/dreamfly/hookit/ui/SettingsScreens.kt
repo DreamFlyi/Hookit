@@ -49,6 +49,9 @@ internal fun SettingsScreen(
     HPage("设置") {
         item(key = "look:title") { HSectionTitle("个性化") }
         item(key = "look") {
+            HCard {
+                HArrowItem("外观", "", HIcons.Theme, onClick = theme)
+            }
         }
         item(key = "tools:title") { HSectionTitle("工具") }
         item(key = "tools") {
